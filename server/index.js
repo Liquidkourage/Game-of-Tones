@@ -3203,14 +3203,22 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
       throw makeSpotifyUpstreamUnavailableError(Math.ceil(SPOTIFY_TRACKS_5XX_COOLDOWN_MS / 1000));
     }
     if (isSpotifyPlaylistAccessError(error)) {
-      // Private / unfollowable for this host token — keep a prior Tempo copy if we have one,
-      // then try co-host caches (Car Parts: 403 for Jay, 15 tracks under teammate user_103).
-      if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
+      // Private / unfollowable for this host token. Prefer the *fullest* Tempo copy
+      // (own DB vs co-host) — a thin own cache must not beat a teammate’s 15-track list.
+      const accessReason = `spotify_${spotifyStatusCodeFromError(error) || 'access'}`;
+      const orgFallback = await tryOrgSharedTrackFallbacks(accessReason);
+      const ownLen =
+        dbRow && Array.isArray(dbRow.tracks) ? dbRow.tracks.length : 0;
+      const orgLen =
+        orgFallback && Array.isArray(orgFallback.tracks) ? orgFallback.tracks.length : 0;
+      if (orgLen > ownLen && orgFallback) return orgFallback;
+      if (ownLen > 0) {
         if (spotifyPipelineLog.isEnabled()) {
           spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
             org_key: orgId,
             playlist_id: String(playlistId),
-            reason: `spotify_${spotifyStatusCodeFromError(error) || 'access'}_own_cache`,
+            track_count: ownLen,
+            reason: `${accessReason}_own_cache`,
           });
         }
         return {
@@ -3222,9 +3230,6 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
             'This playlist is not readable on your Spotify account. Using Tempo’s last saved track list for this host.',
         };
       }
-      const orgFallback = await tryOrgSharedTrackFallbacks(
-        `spotify_${spotifyStatusCodeFromError(error) || 'access'}`,
-      );
       if (orgFallback) return orgFallback;
       const sc = spotifyStatusCodeFromError(error) || 403;
       const err = new Error(
@@ -11585,7 +11590,65 @@ const {
   FIVE_BY_FIFTEEN_COLUMN_SLOTS,
 } = fiveByFifteenAssign;
 
-/** Top up per-playlist song lists from Spotify when the host mix has fewer than 15 tagged tracks. */
+/**
+ * Best Tempo-stored track list for a playlist (own host cache, then fullest org teammate /
+ * prep snapshot). Used when live Spotify cannot read a private co-host playlist (403).
+ */
+async function loadBestCachedPlaylistTracksForRoom(room, playlistId) {
+  const pid = String(playlistId || '').trim();
+  if (!pid || !room) return [];
+  const orgKey = spotifyOrgForRoom(room);
+  let best = [];
+  let source = null;
+
+  if (orgKey && orgKey !== 'DEFAULT') {
+    const own = await loadHostPlaylistTracksCache(orgKey, pid);
+    if (own && Array.isArray(own.tracks) && own.tracks.length > best.length) {
+      best = own.tracks;
+      source = `own_cache:${orgKey}`;
+    }
+  }
+
+  let tempoOrgId = room.dbOrganizationId != null ? room.dbOrganizationId : null;
+  if (tempoOrgId == null && room.ownerUserId != null && db) {
+    try {
+      tempoOrgId = await songAliasesStore.getOrganizationIdForUserId(db, Number(room.ownerUserId));
+      if (tempoOrgId != null) room.dbOrganizationId = tempoOrgId;
+    } catch {
+      tempoOrgId = null;
+    }
+  }
+
+  if (tempoOrgId != null) {
+    const teammate = await loadOrgTeammatePlaylistTracksCache(
+      tempoOrgId,
+      pid,
+      orgKey && orgKey !== 'DEFAULT' ? orgKey : null,
+    );
+    if (teammate && Array.isArray(teammate.tracks) && teammate.tracks.length > best.length) {
+      best = teammate.tracks;
+      source = `teammate_cache:${teammate.sourceOrgKey || 'unknown'}`;
+    }
+    try {
+      const prepSongs = await orgHostSharedAssetsStore.loadOrgPrepPlaylistTracks(db, tempoOrgId, pid);
+      if (Array.isArray(prepSongs) && prepSongs.length > best.length) {
+        best = prepSongs;
+        source = 'org_prep_snapshot';
+      }
+    } catch (e) {
+      console.warn('loadBestCachedPlaylistTracksForRoom prep:', e?.message || e);
+    }
+  }
+
+  if (best.length > 0 && source) {
+    routineServerLog(
+      `📋 Cache top-up candidate for ${pid}: ${best.length} tracks (${source})`,
+    );
+  }
+  return Array.isArray(best) ? best : [];
+}
+
+/** Top up per-playlist song lists when the host mix has fewer than 15 tagged tracks. */
 async function supplementPerListPlaylistsFromSpotify(roomId, perListUnique, playlistsMeta) {
   const room = rooms.get(roomId);
   if (!room || !Array.isArray(perListUnique) || perListUnique.length !== 5) return perListUnique;
@@ -11599,23 +11662,47 @@ async function supplementPerListPlaylistsFromSpotify(roomId, perListUnique, play
     playlistsMeta.every((p) => p?.appleMusic === true);
   if (ytOnly || appleOnly) return perListUnique;
   const org = spotifyOrgForRoom(room);
-  if (!(await multiTenantSpotify.ensureOrgTokensLoaded(org))) return perListUnique;
+  const tokensOk = await multiTenantSpotify.ensureOrgTokensLoaded(org);
 
   for (let i = 0; i < perListUnique.length; i++) {
     if (perListUnique[i].songs.length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) continue;
     const pl = playlistsMeta[i] || { id: perListUnique[i].id, name: perListUnique[i].name };
     if (isInternalPlaylistId(pl.id)) continue;
-    try {
-      const fetched = await spotifyFor(roomId).getPlaylistTracks(pl.id, pl);
-      const merged = dedupeSongsByIdPreserveOrder([...perListUnique[i].songs, ...(fetched || [])]);
-      if (merged.length > perListUnique[i].songs.length) {
-        routineServerLog(
-          `📋 Supplemented "${pl.name}" from Spotify: ${perListUnique[i].songs.length} → ${merged.length} tracks for 5×15`,
-        );
-        perListUnique[i] = { ...perListUnique[i], songs: merged };
+
+    let fetched = [];
+    if (tokensOk) {
+      try {
+        fetched = (await spotifyFor(roomId).getPlaylistTracks(pl.id, pl)) || [];
+      } catch (e) {
+        console.warn(`supplementPerListPlaylistsFromSpotify("${pl.name}"):`, e?.message || e);
       }
-    } catch (e) {
-      console.warn(`supplementPerListPlaylistsFromSpotify("${pl.name}"):`, e?.message || e);
+    }
+
+    // Private / unreadable for this host (Car Parts 403): top up from Tempo cache / co-host.
+    if (!Array.isArray(fetched) || fetched.length < FIVE_BY_FIFTEEN_COLUMN_SLOTS) {
+      const cached = await loadBestCachedPlaylistTracksForRoom(room, pl.id);
+      if (cached.length > 0) {
+        const tagged = cached.map((t) => ({
+          ...t,
+          sourcePlaylistId:
+            t?.sourcePlaylistId != null && String(t.sourcePlaylistId).trim() !== ''
+              ? t.sourcePlaylistId
+              : pl.id,
+          sourcePlaylistName:
+            typeof t?.sourcePlaylistName === 'string' && t.sourcePlaylistName.trim() !== ''
+              ? t.sourcePlaylistName
+              : pl.name || 'Unknown Playlist',
+        }));
+        fetched = dedupeSongsByIdPreserveOrder([...(fetched || []), ...tagged]);
+      }
+    }
+
+    const merged = dedupeSongsByIdPreserveOrder([...perListUnique[i].songs, ...(fetched || [])]);
+    if (merged.length > perListUnique[i].songs.length) {
+      routineServerLog(
+        `📋 Supplemented "${pl.name}": ${perListUnique[i].songs.length} → ${merged.length} tracks for 5×15`,
+      );
+      perListUnique[i] = { ...perListUnique[i], songs: merged };
     }
   }
   return perListUnique;
