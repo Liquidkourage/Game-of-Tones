@@ -3058,15 +3058,22 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
   }
 
   const force = forceRefresh === true;
+  /**
+   * `force` (refresh=1) means: skip in-memory trust/snapshot shortcuts and hit Spotify.
+   * It must NOT mean “delete Tempo’s only copy and refuse co-host fallbacks.”
+   * Finalize always sends refresh=1; Car Parts is 403 for this host and only works via
+   * org teammate cache — deleting that path produced “0 tracks in the mix.”
+   *
+   * Own-DB staleness after playlist edits: we still prefer a live Spotify fetch when
+   * force=true (invalidate memory first). Own DB is only a fallback if live fails.
+   */
   let dbRow = null;
-  if (orgId && force) {
-    // Explicit host refresh: drop Tempo’s stored track list so we cannot silently
-    // re-serve a pre-edit snapshot (e.g. 14 tracks after the host added 10 in Spotify).
+  if (force) {
     svc.invalidatePlaylistTracksCache(playlistId);
-    await deleteHostPlaylistTracksCache(orgId, playlistId);
-  } else if (orgId && !force) {
+  }
+  if (orgId) {
     dbRow = await loadHostPlaylistTracksCache(orgId, playlistId);
-    if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
+    if (!force && dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       svc.seedPlaylistTracksCache(playlistId, {
         tracks: dbRow.tracks,
         snapshotId: dbRow.snapshotId,
@@ -3075,19 +3082,6 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
   }
 
   if (svc.isQuarantined() || (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked())) {
-    if (force) {
-      // Host asked for a live refresh — do not pretend the old cache is the new list.
-      if (svc.isQuarantined()) {
-        const err = new Error('Spotify API quarantined (getPlaylistTracks)');
-        err.statusCode = 429;
-        err.headers = { 'retry-after': String(Math.max(1, svc.getQuarantineRemainingSec())) };
-        throw err;
-      }
-      const err = new Error('Spotify playlist tracks locked during live show');
-      err.statusCode = 503;
-      err.code = 'live_show_api_locked';
-      throw err;
-    }
     if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       if (spotifyPipelineLog.isEnabled()) {
         spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
@@ -3120,12 +3114,8 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
   }
 
   // Recent Spotify 5xx for this org+playlist: don't hammer upstream — serve DB cache or friendly 503.
-  // Explicit force refresh must not return a pre-edit cache as if it were live Spotify.
   const cooldownRemainingSec = playlistTracks5xxCooldownRemainingSec(orgId, playlistId);
   if (cooldownRemainingSec > 0) {
-    if (force) {
-      throw makeSpotifyUpstreamUnavailableError(cooldownRemainingSec);
-    }
     const cooldownRow =
       dbRow || (orgId ? await loadHostPlaylistTracksCache(orgId, playlistId) : null);
     if (cooldownRow && Array.isArray(cooldownRow.tracks) && cooldownRow.tracks.length > 0) {
@@ -3160,23 +3150,11 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
       });
       return { tracks, loadStats, fromTracksCache: false };
     }
-    // Spotify returned empty — private/unreadable to this token, or truly empty.
-    // On force refresh, do not substitute an old org/teammate snapshot (masks playlist edits).
-    if (!force) {
-      const orgFallback = await tryOrgSharedTrackFallbacks('spotify_empty_tracks');
-      if (orgFallback) return orgFallback;
-    }
+    // Spotify returned empty — private/unreadable to this token, or truly empty. Try org snapshots.
+    const orgFallback = await tryOrgSharedTrackFallbacks('spotify_empty_tracks');
+    if (orgFallback) return orgFallback;
     return { tracks: Array.isArray(tracks) ? tracks : [], loadStats, fromTracksCache: false };
   } catch (error) {
-    if (force) {
-      // Host explicitly asked for live tracks — never swap in a stale Tempo DB list.
-      if (svc.isRateLimitError(error)) throw error;
-      if (isSpotifyTransient5xx(error)) {
-        markPlaylistTracks5xxCooldown(orgId, playlistId);
-        throw makeSpotifyUpstreamUnavailableError(Math.ceil(SPOTIFY_TRACKS_5XX_COOLDOWN_MS / 1000));
-      }
-      throw error;
-    }
     if (svc.isRateLimitError(error) && dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       if (spotifyPipelineLog.isEnabled()) {
         spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
@@ -3225,6 +3203,25 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
       throw makeSpotifyUpstreamUnavailableError(Math.ceil(SPOTIFY_TRACKS_5XX_COOLDOWN_MS / 1000));
     }
     if (isSpotifyPlaylistAccessError(error)) {
+      // Private / unfollowable for this host token — keep a prior Tempo copy if we have one,
+      // then try co-host caches (Car Parts: 403 for Jay, 15 tracks under teammate user_103).
+      if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
+        if (spotifyPipelineLog.isEnabled()) {
+          spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
+            org_key: orgId,
+            playlist_id: String(playlistId),
+            reason: `spotify_${spotifyStatusCodeFromError(error) || 'access'}_own_cache`,
+          });
+        }
+        return {
+          tracks: mapTracks(dbRow.tracks),
+          fromTracksCache: true,
+          stale: true,
+          cacheUpdatedAt: dbRow.updatedAt,
+          cacheMessage:
+            'This playlist is not readable on your Spotify account. Using Tempo’s last saved track list for this host.',
+        };
+      }
       const orgFallback = await tryOrgSharedTrackFallbacks(
         `spotify_${spotifyStatusCodeFromError(error) || 'access'}`,
       );

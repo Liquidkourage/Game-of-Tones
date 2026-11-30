@@ -11170,6 +11170,10 @@ const HostView: React.FC = () => {
           fromTracksCache?: boolean;
           stale?: boolean;
           upstreamUnavailable?: boolean;
+          fromOrgTeammateCache?: boolean;
+          fromOrgPrepSnapshot?: boolean;
+          fromAdminHostCache?: boolean;
+          fromAdminPrepSnapshot?: boolean;
           cacheMessage?: string;
           loadStats?: PlaylistLoadStats;
         };
@@ -11180,17 +11184,20 @@ const HostView: React.FC = () => {
               `Could not refresh tracks (${tracksRes.status}).`,
           );
         }
-        if (
-          tracksJson.fromTracksCache ||
-          tracksJson.stale ||
-          tracksJson.upstreamUnavailable
-        ) {
+        const songs = Array.isArray(tracksJson.tracks) ? tracksJson.tracks : [];
+        const fromOrgShare =
+          tracksJson.fromOrgTeammateCache === true ||
+          tracksJson.fromOrgPrepSnapshot === true ||
+          tracksJson.fromAdminHostCache === true ||
+          tracksJson.fromAdminPrepSnapshot === true;
+        // Own Tempo DB / upstream-unavailable soft responses: keep going if we got tracks,
+        // but never replace a working mix with an empty list.
+        if (songs.length === 0) {
           throw new Error(
             tracksJson.cacheMessage ||
-              'Spotify did not return a live track list (Tempo still had an older cached copy). Wait a moment and refresh this playlist again.',
+              'Spotify returned no playable tracks for this playlist (or Tempo has no co-host cache). Check playlist access, then try again.',
           );
         }
-        const songs = Array.isArray(tracksJson.tracks) ? tracksJson.tracks : [];
         tracksLoaded = songs.length;
         if (tracksLoaded > 0) {
           nextListedTracks = Math.max(nextListedTracks, tracksLoaded);
@@ -11213,7 +11220,7 @@ const HostView: React.FC = () => {
         if (!yt && !apple && !catalog && tracksJson.loadStats) {
           applyPlaylistLoadStats(id, tracksJson.loadStats);
         }
-        // Put the live tracks into the prep mix immediately (Save/finalize must not keep the old 14).
+        // Put fetched tracks into the prep mix (only when non-empty — never wipe to 0).
         setSongList((prev) => {
           const others = (Array.isArray(prev) ? prev : []).filter(
             (s) => canonicalPlaylistIdForMatch(String(s.sourcePlaylistId || '')) !== canon,
@@ -11231,6 +11238,19 @@ const HostView: React.FC = () => {
           }));
           return [...others, ...tagged];
         });
+        if (fromOrgShare) {
+          showToast(
+            tracksJson.cacheMessage ||
+              `“${nextName}” isn’t readable on this Spotify account — using a co-host’s cached tracks (${tracksLoaded}). Ask that host to refresh/save if the list changed.`,
+            'info',
+          );
+        } else if (tracksJson.fromTracksCache || tracksJson.stale || tracksJson.upstreamUnavailable) {
+          showToast(
+            tracksJson.cacheMessage ||
+              `Loaded ${tracksLoaded} cached tracks for “${nextName}” (live Spotify list unavailable).`,
+            'info',
+          );
+        }
 
         // Keep round bucket labels / song counts in sync with the refreshed library row.
         setEventRounds((prev) => {
@@ -11285,12 +11305,14 @@ const HostView: React.FC = () => {
         setSongList([]);
 
         const sourceLabel = yt ? 'YouTube Music' : apple ? 'Apple Music' : 'Spotify';
-        showToast(
-          `Refreshed “${nextName}” from ${sourceLabel}${
-            tracksLoaded > 0 ? ` · ${tracksLoaded} tracks` : ''
-          }. Re-save the round if it was already saved.`,
-          'success',
-        );
+        if (!fromOrgShare && !tracksJson.fromTracksCache && !tracksJson.stale && !tracksJson.upstreamUnavailable) {
+          showToast(
+            `Refreshed “${nextName}” from ${sourceLabel}${
+              tracksLoaded > 0 ? ` · ${tracksLoaded} tracks` : ''
+            }. Re-save the round if it was already saved.`,
+            'success',
+          );
+        }
         addLog(`Refreshed playlist ${id} (${nextName}) from ${sourceLabel}`, 'info');
       } catch (e) {
         const msg = e instanceof Error ? e.message : 'Could not refresh playlist.';
