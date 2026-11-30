@@ -4290,7 +4290,8 @@ const HostView: React.FC = () => {
     setlistBuildGenerationRef.current += 1;
     finalizeSetlistGenerationRef.current += 1;
     fullyLoadedPlaylistIdsRef.current.clear();
-    playlistIdsNeedingTrackRefreshRef.current.clear();
+    // Do not clear playlistIdsNeedingTrackRefreshRef here — callers add ids after
+    // invalidate (per-playlist refresh). Clearing wiped those flags immediately.
   }, []);
 
   /** Room-level finalize applies to one playlist mix — clear when switching to another round's prep. */
@@ -6422,7 +6423,15 @@ const HostView: React.FC = () => {
           targetKey === uiKey &&
           finalizedOrderRef.current &&
           finalizedOrderRef.current.length > 0 &&
-          finalizedOrderPlaylistKeyRef.current === targetKey
+          finalizedOrderPlaylistKeyRef.current === targetKey &&
+          // Per-playlist refresh marks ids here — do not reuse a stale finalized pool.
+          !playlists.some((p) => {
+            const canon = canonicalPlaylistIdForMatch(String(p.id));
+            return (
+              playlistIdsNeedingTrackRefreshRef.current.has(p.id) ||
+              playlistIdsNeedingTrackRefreshRef.current.has(canon)
+            );
+          })
         ) {
           addLog('Reshuffling finalized mix for a new pool order…', 'info');
           listToSend = finalizedOrderRef.current.map((s) => ({ ...s }));
@@ -11220,9 +11229,13 @@ const HostView: React.FC = () => {
           return next;
         });
 
+        invalidateSetlistBuildCache();
         playlistIdsNeedingTrackRefreshRef.current.add(id);
         playlistIdsNeedingTrackRefreshRef.current.add(canon);
-        invalidateSetlistBuildCache();
+        // Same playlist ids → finalizeMix would reuse the prior finalizedOrder (e.g. 14
+        // tracks) and Save round would still fail. Drop that pool so Save reloads tracks.
+        clearPrepMixPlaybackState();
+        setSongList([]);
 
         const sourceLabel = yt ? 'YouTube Music' : apple ? 'Apple Music' : 'Spotify';
         showToast(
@@ -11246,6 +11259,7 @@ const HostView: React.FC = () => {
       refreshingAssignedPlaylistId,
       roomId,
       invalidateSetlistBuildCache,
+      clearPrepMixPlaybackState,
       addLog,
     ],
   );
