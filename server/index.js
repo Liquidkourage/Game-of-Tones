@@ -10459,10 +10459,13 @@ io.on('connection', (socket) => {
       clearPlayerSessionBingoWins(room);
       io.to(roomId).emit('game-reset', { roomId, clearPool: true });
       io.to(roomId).emit('round-pool-cleared', { roomId });
+      // Keep night winners / board visibility alone — host may reveal the list right after
+      // reset while prepping the next round. restart-game still clears them explicitly.
       io.to(roomId).emit('game-restarted', {
         roomId,
         clearCard: true,
         message: 'Round cleared — waiting for next start',
+        roundWinners: room.roundWinners || [],
       });
       await deleteLiveRoomSnapshot(roomId);
       routineServerLog(`🔁 Game reset for room ${roomId} (full pool/card cache cleared)`);

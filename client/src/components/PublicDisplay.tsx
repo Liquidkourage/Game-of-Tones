@@ -3445,10 +3445,33 @@ const PublicDisplay: React.FC = () => {
     newSocket.on('game-restarted', (data: any) => {
       console.log('Game restarted:', data);
       setWinnerCardModal(null);
-      setShowNightBoard(false);
-      setRoundWinnersBoard([]);
-      setCurrentRoundName(null);
-      setCurrentRoundPrize(null);
+      // Night winners are session state. Only apply when the server sends them
+      // (restart-game clears; reset-game / between-round advance must not wipe a
+      // board the host just revealed — that race felt "wired backwards").
+      if (Array.isArray(data?.roundWinners)) {
+        setRoundWinnersBoard(data.roundWinners);
+      }
+      if (data?.showNightBoard !== undefined) {
+        setShowNightBoard(!!data.showNightBoard);
+      }
+      if (data?.currentRoundName !== undefined) {
+        setCurrentRoundName(
+          typeof data.currentRoundName === 'string' && data.currentRoundName.trim()
+            ? data.currentRoundName.trim()
+            : null,
+        );
+      } else if (data?.resetToSetup) {
+        setCurrentRoundName(null);
+      }
+      if (data?.currentRoundPrize !== undefined) {
+        setCurrentRoundPrize(
+          typeof data.currentRoundPrize === 'string' && data.currentRoundPrize.trim()
+            ? data.currentRoundPrize.trim()
+            : null,
+        );
+      } else if (data?.resetToSetup) {
+        setCurrentRoundPrize(null);
+      }
       setRoomPhase('waiting');
       // Reset display state
       setGameState({

@@ -4997,10 +4997,11 @@ const HostView: React.FC = () => {
       if (data.roundWinners) {
         setRoundWinners(data.roundWinners);
       }
+      // Match projector: card-only until host advances (reveal-winners-board).
       if (data.showNightBoard !== undefined) {
         setShowNightBoard(!!data.showNightBoard);
       } else {
-        setShowNightBoard(true);
+        setShowNightBoard(false);
       }
       // Don't set roundComplete here - it's set by bingo-verified for host only
     });
@@ -5123,10 +5124,15 @@ const HostView: React.FC = () => {
 
     newSocket.on('game-restarted', (data: any) => {
       console.log('Game restarted:', data);
-      // Reset host state
+      // Reset live-round host state. Keep night winners / board unless server says otherwise
+      // (reset-game between rounds must not undo reveal-winners-board).
       setWinners([]);
-      setRoundWinners([]);
-      setShowNightBoard(false);
+      if (Array.isArray(data?.roundWinners)) {
+        setRoundWinners(data.roundWinners);
+      }
+      if (data?.showNightBoard !== undefined) {
+        setShowNightBoard(!!data.showNightBoard);
+      }
       setRoundComplete(null);
       setIsPlaying(false);
       setGamePaused(false);
@@ -12327,14 +12333,17 @@ const HostView: React.FC = () => {
   }, [socket]);
 
   /** After bingo (or host end): finish current round, load next planned mix, do not Start Game. */
-  const handlePrepareNextPlannedRound = useCallback(() => {
+  const handlePrepareNextPlannedRound = useCallback(async () => {
     const nextIndex = getNextPlannedRound();
     if (nextIndex < 0) {
       showToast('No planned round with playlists found.', 'info');
       return;
     }
     const round = eventRoundsRef.current[nextIndex];
-    if (!emitRoundPlaybackReset()) {
+    // Wait for reset to finish before revealing the board — otherwise game-restarted
+    // can land after reveal-winners-board and snuff the list.
+    const resetOk = await requestGameResetAck();
+    if (!resetOk) {
       showToast('Not connected — cannot advance rounds', 'error');
       return;
     }
@@ -12354,7 +12363,7 @@ const HostView: React.FC = () => {
     addLog(`Advanced to ${round?.name || 'next round'} for prep (no auto-start)`, 'info');
   }, [
     getNextPlannedRound,
-    emitRoundPlaybackReset,
+    requestGameResetAck,
     revealWinnersBoardAfterRound,
     completeCurrentRound,
     jumpToRound,
