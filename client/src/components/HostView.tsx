@@ -120,6 +120,12 @@ import { SpotifyExplicitBadge } from './SpotifyExplicitBadge';
 import { cleanArtistName, cleanSongTitle } from '../utils/songTitleCleaner';
 import { youtubeTrackDisplayFields, youtubeBingoSquareDisplay } from '../utils/youtubeTrackDisplay';
 import {
+  ladderIsActiveClient,
+  normalizePatternPrizeLadder,
+  openStagesSummary,
+  type PatternPrizeStage,
+} from '../utils/patternPrizeLadder';
+import {
   buildPrintableBingoPdfBlob,
   clampPrintableCardCount,
   confirmLargePrintableExport,
@@ -731,6 +737,8 @@ interface EventRound {
   playRecap?: RoundPlayRecap;
   /** Optional prize label for this round (shown on projector + night winners board). */
   prize?: string;
+  /** Parallel prize stages (≥2 enables multi-winner ladder for this round). null clears ladder mode. */
+  patternPrizeLadder?: PatternPrizeStage[] | null;
   /** Stamped when this event round completes (survives refresh; pairs with server roundWinners). */
   winnerName?: string;
   winnerAvatar?: string;
@@ -2040,6 +2048,10 @@ const HostView: React.FC = () => {
   const verificationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [roundComplete, setRoundComplete] = useState<any>(null);
   const [roundWinners, setRoundWinners] = useState<Array<any>>([]);
+  /** Live room prize ladder (claimedBy updates mid-round). */
+  const [livePatternPrizeLadder, setLivePatternPrizeLadder] = useState<PatternPrizeStage[] | null>(
+    null,
+  );
   /** Rehydrate event-round winner lines from server roundWinners after restart/refresh. */
   useEffect(() => {
     if (!roomId || !Array.isArray(roundWinners) || roundWinners.length === 0) return;
@@ -4722,6 +4734,10 @@ const HostView: React.FC = () => {
       setPendingVerification(null);
       setBingoVerificationBehindCount(0);
       setIsProcessingVerification(false);
+      if (Array.isArray(data?.roundWinners)) setRoundWinners(data.roundWinners);
+      if (Array.isArray(data?.patternPrizeLadder)) {
+        setLivePatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
+      }
 
       if (data.error === 'no_pending') {
         addLog(data.reason || 'No bingo claim was pending.', 'warn');
@@ -4790,7 +4806,9 @@ const HostView: React.FC = () => {
           setGamePaused(false);
         } else if (data.continued) {
           addLog(
-            `Bingo awarded to ${data.playerName} — round continues (winning card disqualified)`,
+            typeof data.message === 'string' && data.message.trim()
+              ? data.message.trim()
+              : `Bingo awarded to ${data.playerName} — round continues`,
             'info',
           );
           setGamePaused(false);
@@ -4817,6 +4835,11 @@ const HostView: React.FC = () => {
       setShowNightBoard(false);
       setSponsorScreen((prev) => ({ ...prev, visible: false }));
       if (Array.isArray(data?.roundWinners)) setRoundWinners(data.roundWinners);
+      if (Array.isArray(data?.patternPrizeLadder)) {
+        setLivePatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
+      } else {
+        setLivePatternPrizeLadder(null);
+      }
       if (data?.sponsorScreen && typeof data.sponsorScreen === 'object') {
         const ss = data.sponsorScreen;
         setSponsorScreen({
@@ -4988,6 +5011,10 @@ const HostView: React.FC = () => {
       if (data.verified && !data.awaitingVerification) {
         setWinners(prev => [...prev, data]);
         console.log('Bingo confirmed for:', data.playerName);
+      }
+      if (Array.isArray(data?.roundWinners)) setRoundWinners(data.roundWinners);
+      if (Array.isArray(data?.patternPrizeLadder)) {
+        setLivePatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
       }
     });
 
@@ -5410,6 +5437,11 @@ const HostView: React.FC = () => {
       }
       if (Array.isArray(payload?.roundWinners)) {
         setRoundWinners(payload.roundWinners);
+      }
+      if (Array.isArray(payload?.patternPrizeLadder)) {
+        setLivePatternPrizeLadder(normalizePatternPrizeLadder(payload.patternPrizeLadder));
+      } else if (Object.prototype.hasOwnProperty.call(payload || {}, 'patternPrizeLadder')) {
+        setLivePatternPrizeLadder(null);
       }
       if (payload?.showNightBoard !== undefined) {
         setShowNightBoard(!!payload.showNightBoard);
@@ -7286,7 +7318,17 @@ const HostView: React.FC = () => {
         savedRoundId: useSavedRoundPlayback ? roundForStart?.id : undefined,
         roundName: roundForStart?.name || `Round ${(currentRoundIndex ?? 0) + 1}`,
         prize: typeof roundForStart?.prize === 'string' ? roundForStart.prize.trim() : '',
+        ...(ladderIsActiveClient(roundForStart?.patternPrizeLadder)
+          ? { patternPrizeLadder: roundForStart!.patternPrizeLadder }
+          : {}),
       });
+
+      if (ladderIsActiveClient(roundForStart?.patternPrizeLadder)) {
+        socket.emit('set-pattern', {
+          roomId,
+          patternPrizeLadder: roundForStart!.patternPrizeLadder,
+        });
+      }
       
       // Safety timeout in case no response comes back
       setTimeout(() => setIsStartingGame(false), 8000);
@@ -7829,6 +7871,14 @@ const HostView: React.FC = () => {
 
   const hostActivePatternLabel = useCallback(() => {
     const round = currentRoundIndex >= 0 ? eventRounds[currentRoundIndex] : null;
+    const ladder =
+      ladderIsActiveClient(livePatternPrizeLadder)
+        ? livePatternPrizeLadder
+        : ladderIsActiveClient(round?.patternPrizeLadder)
+          ? round?.patternPrizeLadder
+          : null;
+    const openSummary = openStagesSummary(ladder);
+    if (openSummary) return openSummary;
     return getPatternHintLabel(pattern, {
       linesRequired,
       patternComposite,
@@ -7852,6 +7902,7 @@ const HostView: React.FC = () => {
     customMatchAnywhere,
     currentRoundIndex,
     eventRounds,
+    livePatternPrizeLadder,
   ]);
 
   const patchActiveRoundBingo = useCallback(
@@ -10844,16 +10895,21 @@ const HostView: React.FC = () => {
           | 'customMatchAllowMirror'
           | 'customMatchAnywhere'
           | 'prize'
+          | 'patternPrizeLadder'
         >
       >,
     ) => {
       const prizeOnlyPatch =
         Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'prize');
+      const ladderOnlyPatch =
+        Object.keys(patch).length === 1 &&
+        Object.prototype.hasOwnProperty.call(patch, 'patternPrizeLadder');
       // Live round pattern/cards stay fixed mid-show; future rounds remain editable.
       if (
         gameStateRef.current === 'playing' &&
         roundIndex === currentRoundIndexRef.current &&
-        !prizeOnlyPatch
+        !prizeOnlyPatch &&
+        !ladderOnlyPatch
       ) {
         showToast(
           'Live round settings are locked — pick another round to edit its pattern. The live mix stays put.',
@@ -10870,6 +10926,13 @@ const HostView: React.FC = () => {
           const nextPrize =
             typeof patch.prize === 'string' ? patch.prize.slice(0, 120) : '';
           updated = { ...updated, prize: nextPrize || undefined };
+        }
+        if (Object.prototype.hasOwnProperty.call(patch, 'patternPrizeLadder')) {
+          const ladder = normalizePatternPrizeLadder(patch.patternPrizeLadder);
+          updated = {
+            ...updated,
+            patternPrizeLadder: ladder && ladder.length >= 2 ? ladder : undefined,
+          };
         }
         if (patch.bingoPattern != null && patch.bingoPattern !== 'custom' && patch.bingoPattern !== 'composite') {
           updated = {
@@ -16083,8 +16146,11 @@ const HostView: React.FC = () => {
                           status: r.status,
                           winnerName: r.winnerName,
                           winnerAvatar: r.winnerAvatar,
+                          patternPrizeLadder: r.patternPrizeLadder,
                         }))}
                         winners={roundWinners}
+                        liveLadder={livePatternPrizeLadder}
+                        liveRoundIndex={currentRoundIndex}
                         showOnProjector={showNightBoard}
                         onToggleProjector={setNightBoardVisible}
                         roomId={roomId || undefined}
@@ -16992,6 +17058,32 @@ const HostView: React.FC = () => {
                   </>
                 ) : null}
               </p>
+              {Array.isArray(pendingVerification.matchedStages) &&
+              pendingVerification.matchedStages.length > 0 ? (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(0,255,136,0.1)',
+                    border: '1px solid rgba(0,255,136,0.35)',
+                    color: '#e8fff4',
+                    fontSize: '0.92rem',
+                  }}
+                >
+                  <div style={{ fontWeight: 800, color: '#00ff88', marginBottom: 6 }}>
+                    Awards on approve
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {pendingVerification.matchedStages.map((m: any) => (
+                      <li key={m.id || m.label}>
+                        <strong>{m.label || m.pattern}</strong>
+                        {m.prize ? ` — ${m.prize}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {bingoVerificationBehindCount > 0 ? (
                 <p
                   style={{
@@ -17341,7 +17433,12 @@ const HostView: React.FC = () => {
                 type="button"
                 onClick={approveBingoAndContinue}
                 disabled={isProcessingVerification}
-                title="Award the bingo, disqualify this card, and keep playing for another winner"
+                title={
+                  Array.isArray(pendingVerification.matchedStages) &&
+                  pendingVerification.matchedStages.length > 0
+                    ? 'Award every open stage this card completes and keep playing for remaining stages'
+                    : 'Award the bingo, disqualify this card, and keep playing for another winner'
+                }
                 style={{
                   background: 'linear-gradient(135deg, #8b5cf6, #6366f1)',
                   color: '#fff',
@@ -17387,7 +17484,10 @@ const HostView: React.FC = () => {
                 marginRight: 'auto',
               }}
             >
-              Award & keep playing credits the win, disqualifies that card for another win, and resumes the same round.
+              {Array.isArray(pendingVerification.matchedStages) &&
+              pendingVerification.matchedStages.length > 0
+                ? 'Approve awards every listed open stage. Award & keep playing resumes for remaining stages; Approve & end round force-ends even if stages remain.'
+                : 'Award & keep playing credits the win, disqualifies that card for another win, and resumes the same round.'}
             </p>
 
                   </div>

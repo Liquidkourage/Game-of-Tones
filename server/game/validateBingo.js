@@ -7,6 +7,13 @@ const {
   isFreeBingoSquare,
   isMarkedSquareValidPlayed,
 } = require('./markedSquare');
+const {
+  ladderIsActive,
+  openLadderStages,
+  defaultStageLabel,
+  canonicalStagePattern,
+  ladderForClient,
+} = require('./patternPrizeLadder');
 
 const logger = {
   debug: () => {},
@@ -46,11 +53,13 @@ function patternExtrasForClient(room) {
 
 /** Single source of truth for player/host/display pattern payloads. */
 function patternMetaForClient(room) {
+  const ladder = ladderForClient(room?.patternPrizeLadder);
   return {
     pattern: room?.pattern || 'line',
     customMask: Array.from(room?.customPattern || []),
     patternComposite: patternCompositeForClient(room),
     ...patternExtrasForClient(room),
+    ...(ladder && ladder.length >= 2 ? { patternPrizeLadder: ladder } : {}),
   };
 }
 
@@ -621,7 +630,117 @@ function applyClientMarksInPlace(card, markedPositions) {
   return card;
 }
 
-function validateBingoForPattern(card, room) {
+/**
+ * Build a synthetic room slice so one ladder stage can reuse validateBingoForPattern.
+ */
+function roomSliceForPrizeStage(room, stage) {
+  const pattern = canonicalStagePattern(stage?.pattern || 'line');
+  const slice = {
+    pattern,
+    calledSongIds: room?.calledSongIds,
+    currentSong: room?.currentSong,
+  };
+  if (pattern === 'line') {
+    slice.linesRequired = stage.linesRequired != null ? stage.linesRequired : 1;
+  }
+  if (pattern === 'custom') {
+    const mask = stage.customMask ?? stage.customPattern;
+    if (Array.isArray(mask)) {
+      const positions = [];
+      if (mask.length && typeof mask[0] === 'string') {
+        for (const p of mask) positions.push(String(p));
+      } else {
+        // boolean[][] grid
+        for (let r = 0; r < mask.length; r++) {
+          const row = mask[r];
+          if (!Array.isArray(row)) continue;
+          for (let c = 0; c < row.length; c++) {
+            if (row[c]) positions.push(`${r}-${c}`);
+          }
+        }
+      }
+      slice.customPattern = new Set(positions);
+    } else if (room?.customPattern) {
+      slice.customPattern = room.customPattern;
+    }
+    slice.customPatternName = stage.customPatternName || room?.customPatternName || '';
+    slice.customPatternReverse =
+      stage.customMatchReverse != null ? !!stage.customMatchReverse : !!room?.customPatternReverse;
+    slice.customPatternAllowRotation =
+      stage.customMatchAllowRotation != null
+        ? !!stage.customMatchAllowRotation
+        : !!room?.customPatternAllowRotation;
+    slice.customPatternAllowMirror =
+      stage.customMatchAllowMirror != null
+        ? !!stage.customMatchAllowMirror
+        : !!room?.customPatternAllowMirror;
+    slice.customPatternAnywhere =
+      stage.customMatchAnywhere != null
+        ? !!stage.customMatchAnywhere
+        : !!room?.customPatternAnywhere;
+  }
+  return slice;
+}
+
+/**
+ * Match a card against every still-open prize-ladder stage.
+ * @returns {{ valid: boolean, reason: string, matchedStages: object[], winningPositions?: string[] }}
+ */
+function matchOpenPrizeLadderStages(card, room, opts = {}) {
+  const ladder = room?.patternPrizeLadder;
+  const exclude = opts.excludeStageIds || card?.disqualifiedStageIds || [];
+  const open = openLadderStages(ladder, exclude);
+  if (open.length === 0) {
+    return {
+      valid: false,
+      reason: 'No open prize stages left this round.',
+      matchedStages: [],
+    };
+  }
+  const matchedStages = [];
+  const posUnion = new Set();
+  for (const stage of open) {
+    const slice = roomSliceForPrizeStage(room, stage);
+    const result = validateBingoForPatternCore(card, slice);
+    if (!result?.valid) continue;
+    const winningPositions = Array.isArray(result.winningPositions)
+      ? result.winningPositions
+      : Array.isArray(result.lineWinningPositions)
+        ? result.lineWinningPositions
+        : Array.isArray(result.customWinningMask)
+          ? result.customWinningMask
+          : [];
+    for (const p of winningPositions) posUnion.add(String(p));
+    matchedStages.push({
+      id: stage.id,
+      label: defaultStageLabel(stage),
+      pattern: canonicalStagePattern(stage.pattern),
+      prize: typeof stage.prize === 'string' ? stage.prize : '',
+      linesRequired:
+        canonicalStagePattern(stage.pattern) === 'line' ? stage.linesRequired : undefined,
+      reason: result.reason || defaultStageLabel(stage),
+      winningPositions,
+    });
+  }
+  if (matchedStages.length === 0) {
+    return {
+      valid: false,
+      reason: 'No open prize stage is complete yet.',
+      matchedStages: [],
+    };
+  }
+  const labels = matchedStages.map((m) => m.label).join(' + ');
+  return {
+    valid: true,
+    reason: `Prize stage(s) complete: ${labels}`,
+    matchedStages,
+    winningPositions: Array.from(posUnion),
+    ladderAward: true,
+  };
+}
+
+/** Core single-pattern validation (no ladder). */
+function validateBingoForPatternCore(card, room) {
   const pattern = room?.pattern || 'line';
   // Make a copy to avoid race conditions during validation
   const playedSongIds = Array.isArray(room?.calledSongIds) ? [...room.calledSongIds] : [];
@@ -860,6 +979,16 @@ function validateBingoForPattern(card, room) {
   return { valid: false, reason: `Unsupported bingo pattern: ${pattern}` };
 }
 
+/**
+ * Room bingo validation: parallel prize ladder when configured (≥2 stages), else single pattern.
+ */
+function validateBingoForPattern(card, room) {
+  if (ladderIsActive(room)) {
+    return matchOpenPrizeLadderStages(card, room);
+  }
+  return validateBingoForPatternCore(card, room);
+}
+
 module.exports = {
   FREE_SPACE_SONG_ID,
   isFreeBingoSquare,
@@ -876,6 +1005,9 @@ module.exports = {
   cardWithClientMarks,
   applyClientMarksInPlace,
   validateBingoForPattern,
+  validateBingoForPatternCore,
+  matchOpenPrizeLadderStages,
+  roomSliceForPrizeStage,
   customPatternMaskVariantsSrv,
   normalizePatternComposite,
   patternCompositeForClient,

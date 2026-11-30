@@ -7,6 +7,7 @@ const {
   normalizeLinesRequiredSrv,
   LINE_PATTERN_MAX_LINES_SRV,
   checkBingoWithPlayedSongs,
+  matchOpenPrizeLadderStages,
 } = require('./validateBingo');
 const { FREE_SPACE_SONG_ID } = require('./markedSquare');
 const { makeGridCard, markPositions, roomWithCalls, allPlayableSongIds } = require('./testHelpers');
@@ -203,5 +204,97 @@ describe('Option B — cardWithClientMarks', () => {
   it('null markedPositions returns original card (legacy clients)', () => {
     const card = makeGridCard();
     assert.equal(cardWithClientMarks(card, null), card);
+  });
+});
+
+describe('pattern prize ladder — parallel stages', () => {
+  function ladderRoom(stages, called, extra = {}) {
+    return roomWithCalls('line', called, {
+      linesRequired: 1,
+      patternPrizeLadder: stages,
+      ...extra,
+    });
+  }
+
+  it('shape-only win while line stages remain open', () => {
+    const card = makeGridCard();
+    const corners = ['0-0', '0-4', '4-0', '4-4'];
+    markPositions(card, corners);
+    const called = callIdsForPositions(card, corners);
+    const room = ladderRoom(
+      [
+        { id: 's1', pattern: 'line', linesRequired: 1, prize: 'Pitcher' },
+        { id: 's2', pattern: 'four_corners', prize: 'Shirt' },
+        { id: 's3', pattern: 'full_card', prize: 'Gift card' },
+      ],
+      called,
+    );
+    const result = validateBingoForPattern(card, room);
+    assert.equal(result.valid, true);
+    assert.equal(result.matchedStages.length, 1);
+    assert.equal(result.matchedStages[0].id, 's2');
+  });
+
+  it('2-line card claims both 1-line and 2-line stages', () => {
+    const card = makeGridCard();
+    const row0 = ['0-0', '0-1', '0-2', '0-3', '0-4'];
+    const row1 = ['1-0', '1-1', '1-2', '1-3', '1-4'];
+    markPositions(card, [...row0, ...row1]);
+    const called = callIdsForPositions(card, [...row0, ...row1]);
+    const room = ladderRoom(
+      [
+        { id: 's1', pattern: 'line', linesRequired: 1, prize: 'One' },
+        { id: 's2', pattern: 'line', linesRequired: 2, prize: 'Two' },
+        { id: 's3', pattern: 'full_card', prize: 'All' },
+      ],
+      called,
+    );
+    const result = validateBingoForPattern(card, room);
+    assert.equal(result.valid, true);
+    const ids = result.matchedStages.map((m) => m.id).sort();
+    assert.deepEqual(ids, ['s1', 's2']);
+  });
+
+  it('blackout claims every still-open implied stage', () => {
+    const card = makeGridCard();
+    markPositions(
+      card,
+      card.squares.map((s) => s.position),
+    );
+    const called = allPlayableSongIds(card);
+    const room = ladderRoom(
+      [
+        { id: 's1', pattern: 'line', linesRequired: 1, prize: 'One' },
+        { id: 's2', pattern: 'line', linesRequired: 2, prize: 'Two' },
+        { id: 's3', pattern: 'four_corners', prize: 'Corners' },
+        { id: 's4', pattern: 'full_card', prize: 'Blackout' },
+      ],
+      called,
+    );
+    const result = validateBingoForPattern(card, room);
+    assert.equal(result.valid, true);
+    assert.equal(result.matchedStages.length, 4);
+  });
+
+  it('excludes already-claimed stages', () => {
+    const card = makeGridCard();
+    const corners = ['0-0', '0-4', '4-0', '4-4'];
+    markPositions(card, corners);
+    const called = callIdsForPositions(card, corners);
+    const room = ladderRoom(
+      [
+        {
+          id: 's1',
+          pattern: 'four_corners',
+          prize: 'Taken',
+          claimedBy: { playerName: 'Alex', atMs: 1 },
+        },
+        { id: 's2', pattern: 'line', linesRequired: 1, prize: 'Open' },
+      ],
+      called,
+    );
+    const result = matchOpenPrizeLadderStages(card, room);
+    assert.equal(result.valid, false);
+    assert.equal(result.matchedStages.length, 0);
   });
 });

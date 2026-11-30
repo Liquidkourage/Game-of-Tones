@@ -72,6 +72,11 @@ import {
   describeLinePatternLabel,
   getPatternDisplayName,
 } from '../patternDefinitions';
+import {
+  normalizePatternPrizeLadder,
+  openStagesSummary,
+  type PatternPrizeStage,
+} from '../utils/patternPrizeLadder';
 
 /** Avoid resetting projector demo timers when room-state re-sends the same mask Set. */
 function samePosSet(prev: Set<string>, nextList: readonly string[]): boolean {
@@ -1486,6 +1491,7 @@ const PublicDisplay: React.FC = () => {
   });
   const [pattern, setPattern] = useState<string>('full_card');
   const [patternComposite, setPatternComposite] = useState<PatternCompositeSpec | null>(null);
+  const [patternPrizeLadder, setPatternPrizeLadder] = useState<PatternPrizeStage[] | null>(null);
   const [countdownMs, setCountdownMs] = useState<number>(0);
   const countdownRef = useRef<NodeJS.Timeout | null>(null);
   /** Snippet countdown label only (current clip timer). */
@@ -1856,6 +1862,7 @@ const PublicDisplay: React.FC = () => {
     winningPositions: string[];
     pattern: string;
     prize?: string | null;
+    awardedStages?: Array<{ id: string; label: string; prize: string }>;
   } | null>(null);
   /** Live round prize / night winners board (host prep + verify). */
   const [currentRoundName, setCurrentRoundName] = useState<string | null>(null);
@@ -2342,6 +2349,11 @@ const PublicDisplay: React.FC = () => {
               setCustomMatchAnywhere(false);
               setCustomPatternName('');
             }
+          }
+          if (Array.isArray(payload.patternPrizeLadder)) {
+            setPatternPrizeLadder(normalizePatternPrizeLadder(payload.patternPrizeLadder));
+          } else if (Object.prototype.hasOwnProperty.call(payload, 'patternPrizeLadder')) {
+            setPatternPrizeLadder(null);
           }
 
           if (Array.isArray(payload.customMask)) {
@@ -2849,6 +2861,11 @@ const PublicDisplay: React.FC = () => {
             setCustomPatternName('');
           }
         }
+        if (Array.isArray(data?.patternPrizeLadder)) {
+          setPatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
+        } else if (Object.prototype.hasOwnProperty.call(data || {}, 'patternPrizeLadder')) {
+          setPatternPrizeLadder(null);
+        }
         if (Array.isArray(data?.customMask)) {
           const list = (data.customMask as unknown[]).map((x) => String(x));
           setCustomMask((prev) => (samePosSet(prev, list) ? prev : new Set(list)));
@@ -3134,6 +3151,11 @@ const PublicDisplay: React.FC = () => {
       }));
       // Hide splash when a game starts
       setShowSplash(false);
+        if (Array.isArray(data?.patternPrizeLadder)) {
+          setPatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
+        } else {
+          setPatternPrizeLadder(null);
+        }
         if (data?.pattern) {
           setPattern(data.pattern);
           if (data.pattern === 'line' && data.linesRequired != null) {
@@ -3293,7 +3315,13 @@ const PublicDisplay: React.FC = () => {
                 pattern: typeof data.pattern === 'string' ? data.pattern : 'line',
                 prize:
                   typeof data.prize === 'string' && data.prize.trim() ? data.prize.trim() : null,
+                ...(Array.isArray(data.awardedStages) && data.awardedStages.length
+                  ? { awardedStages: data.awardedStages }
+                  : {}),
               });
+              if (Array.isArray(data.patternPrizeLadder)) {
+                setPatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
+              }
               playPublicCelebrationSound();
               if (continueRound) {
                 // Brief celebration, then back to the live board (round keeps going).
@@ -4633,6 +4661,8 @@ const PublicDisplay: React.FC = () => {
    * Covers line / shapes / custom name / combined — chips below expand combined clauses.
    */
   const getPatternShortName = () => {
+    const ladderOpen = openStagesSummary(patternPrizeLadder);
+    if (ladderOpen) return ladderOpen;
     switch (pattern) {
       case 'line':
         return describeLinePatternLabel(linesRequired);
@@ -5793,7 +5823,27 @@ const PublicDisplay: React.FC = () => {
                     {winnerCardModal.playerName}
                   </span>
                 </div>
-                {winnerCardModal.prize ? (
+                {Array.isArray(winnerCardModal.awardedStages) &&
+                winnerCardModal.awardedStages.length > 0 ? (
+                  <div
+                    style={{
+                      fontSize: 'clamp(1rem, 2.6cqmin, 1.85rem)',
+                      fontWeight: 800,
+                      color: '#f5d061',
+                      lineHeight: 1.25,
+                      maxWidth: '100%',
+                      wordBreak: 'break-word',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {winnerCardModal.awardedStages.map((s) => (
+                      <div key={s.id || s.label}>
+                        {s.label}
+                        {s.prize ? ` — ${s.prize}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                ) : winnerCardModal.prize ? (
                   <div
                     style={{
                       fontSize: 'clamp(1.1rem, 3cqmin, 2.2rem)',
@@ -5815,7 +5865,10 @@ const PublicDisplay: React.FC = () => {
                     lineHeight: 1.2,
                   }}
                 >
-                  {patternLabelForWinnerModal(winnerCardModal.pattern)}
+                  {Array.isArray(winnerCardModal.awardedStages) &&
+                  winnerCardModal.awardedStages.length > 0
+                    ? 'Prize stages awarded'
+                    : patternLabelForWinnerModal(winnerCardModal.pattern)}
                 </div>
               </div>
 

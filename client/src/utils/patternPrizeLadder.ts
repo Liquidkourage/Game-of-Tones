@@ -1,0 +1,185 @@
+/** Parallel pattern-prize ladder (client). Keep in sync with server/game/patternPrizeLadder.js */
+
+export type PatternPrizeStageClaim = {
+  playerName: string;
+  playerId?: string;
+  avatar?: string;
+  cardId?: string;
+  atMs?: number;
+};
+
+export type PatternPrizeStage = {
+  id: string;
+  pattern: string;
+  linesRequired?: number;
+  label?: string;
+  prize: string;
+  customMask?: boolean[][] | string[];
+  customPatternName?: string;
+  customMatchReverse?: boolean;
+  customMatchAllowRotation?: boolean;
+  customMatchAllowMirror?: boolean;
+  customMatchAnywhere?: boolean;
+  claimedBy?: PatternPrizeStageClaim;
+};
+
+const STAGE_PATTERNS = new Set([
+  'line',
+  'four_corners',
+  'x',
+  'full_card',
+  'blackout',
+  't',
+  'l',
+  'u',
+  'plus',
+  'custom',
+]);
+
+export function newPrizeStageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `stage_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function canonicalStagePattern(pattern: string | undefined): string {
+  const p = String(pattern || 'line').trim();
+  if (p === 'blackout') return 'full_card';
+  return STAGE_PATTERNS.has(p) ? p : 'line';
+}
+
+export function normalizeLinesRequiredClient(raw: unknown): number {
+  const x = parseInt(String(raw), 10);
+  if (!Number.isFinite(x)) return 1;
+  return Math.min(6, Math.max(1, Math.round(x)));
+}
+
+export function defaultStageLabel(stage: Partial<PatternPrizeStage> | null | undefined): string {
+  const custom = String(stage?.label || '').trim();
+  if (custom) return custom;
+  const pat = canonicalStagePattern(stage?.pattern);
+  if (pat === 'line') {
+    const n = normalizeLinesRequiredClient(stage?.linesRequired);
+    return n === 1 ? 'Any 1 line' : `Any ${n} lines`;
+  }
+  if (pat === 'full_card') return 'Full card';
+  if (pat === 'four_corners') return 'Four corners';
+  if (pat === 'x') return 'X';
+  if (pat === 't') return 'T';
+  if (pat === 'l') return 'L';
+  if (pat === 'u') return 'U';
+  if (pat === 'plus') return 'Plus';
+  if (pat === 'custom') return String(stage?.customPatternName || '').trim() || 'Custom pattern';
+  return pat;
+}
+
+export function normalizePatternPrizeStage(
+  raw: unknown,
+): PatternPrizeStage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const o = raw as Record<string, unknown>;
+  const pattern = canonicalStagePattern(typeof o.pattern === 'string' ? o.pattern : 'line');
+  if (pattern === 'composite') return null;
+  const id =
+    typeof o.id === 'string' && o.id.trim()
+      ? o.id.trim().slice(0, 64)
+      : newPrizeStageId();
+  const stage: PatternPrizeStage = {
+    id,
+    pattern,
+    prize: typeof o.prize === 'string' ? o.prize.trim().slice(0, 120) : '',
+  };
+  const label = typeof o.label === 'string' ? o.label.trim().slice(0, 80) : '';
+  if (label) stage.label = label;
+  if (pattern === 'line') {
+    stage.linesRequired = normalizeLinesRequiredClient(o.linesRequired);
+  }
+  if (pattern === 'custom') {
+    if (Array.isArray(o.customMask)) stage.customMask = o.customMask as boolean[][] | string[];
+    const cpn = typeof o.customPatternName === 'string' ? o.customPatternName.trim() : '';
+    if (cpn) stage.customPatternName = cpn;
+  }
+  if (o.claimedBy && typeof o.claimedBy === 'object') {
+    const cb = o.claimedBy as Record<string, unknown>;
+    const playerName = typeof cb.playerName === 'string' ? cb.playerName.trim() : '';
+    if (playerName) {
+      stage.claimedBy = {
+        playerName,
+        ...(typeof cb.playerId === 'string' ? { playerId: cb.playerId } : {}),
+        ...(typeof cb.avatar === 'string' ? { avatar: cb.avatar } : {}),
+        ...(typeof cb.cardId === 'string' ? { cardId: cb.cardId } : {}),
+        atMs: Number.isFinite(Number(cb.atMs)) ? Number(cb.atMs) : undefined,
+      };
+    }
+  }
+  if (!stage.label) stage.label = defaultStageLabel(stage);
+  return stage;
+}
+
+export function normalizePatternPrizeLadder(raw: unknown): PatternPrizeStage[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const out: PatternPrizeStage[] = [];
+  const seen = new Set<string>();
+  for (const row of raw) {
+    const stage = normalizePatternPrizeStage(row);
+    if (!stage) continue;
+    if (seen.has(stage.id)) stage.id = newPrizeStageId();
+    seen.add(stage.id);
+    out.push(stage);
+    if (out.length >= 12) break;
+  }
+  return out.length > 0 ? out : null;
+}
+
+export function ladderIsActiveClient(ladder: PatternPrizeStage[] | null | undefined): boolean {
+  return Array.isArray(ladder) && ladder.length >= 2;
+}
+
+export function makeDefaultPrizeStage(
+  pattern = 'line',
+  prize = '',
+  linesRequired = 1,
+): PatternPrizeStage {
+  return (
+    normalizePatternPrizeStage({
+      id: newPrizeStageId(),
+      pattern,
+      prize,
+      linesRequired,
+    }) || {
+      id: newPrizeStageId(),
+      pattern: 'line',
+      prize: '',
+      linesRequired: 1,
+      label: 'Any 1 line',
+    }
+  );
+}
+
+/** Migrate legacy single pattern + prize into a one-stage list (editor seed). */
+export function ladderFromLegacyPattern(opts: {
+  pattern?: string;
+  linesRequired?: number;
+  prize?: string;
+  customPatternName?: string;
+}): PatternPrizeStage[] {
+  const stage = makeDefaultPrizeStage(
+    opts.pattern || 'line',
+    opts.prize || '',
+    opts.linesRequired || 1,
+  );
+  if (opts.customPatternName) stage.customPatternName = opts.customPatternName;
+  return [stage];
+}
+
+export function openStagesSummary(ladder: PatternPrizeStage[] | null | undefined): string {
+  if (!ladderIsActiveClient(ladder)) return '';
+  return (ladder || [])
+    .filter((s) => !s.claimedBy)
+    .map((s) => {
+      const prize = (s.prize || '').trim();
+      return prize ? `${defaultStageLabel(s)} (${prize})` : defaultStageLabel(s);
+    })
+    .join(' · ');
+}

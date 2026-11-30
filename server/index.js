@@ -71,6 +71,16 @@ const {
   normalizePatternComposite,
   patternCompositeForClient,
 } = require('./game/validateBingo');
+const {
+  normalizePatternPrizeLadder,
+  ladderIsActive,
+  openLadderStages,
+  allLadderStagesClaimed,
+  cloneLadderForNewRound,
+  ladderForClient,
+  defaultStageLabel,
+  ladderFromLegacyRoom,
+} = require('./game/patternPrizeLadder');
 const callState = require('./game/callState');
 
 /** Host-facing bingo patterns; `blackout` incoming values normalize to `full_card`. */
@@ -4330,6 +4340,7 @@ function publicDisplayRoomStateExtras(room) {
   const prize = sanitizeRoundPrizeText(room.currentRoundPrize || '');
   const roundName = sanitizeRoundNameText(room.currentRoundName || '');
   const playlistNames = authoritativeRoundPlaylistNames(room);
+  const ladder = ladderForClient(room.patternPrizeLadder);
   return {
     publicDisplayRevealState: publicDisplayRevealStateForClient(room),
     bingoVerificationPending: pending,
@@ -4344,7 +4355,17 @@ function publicDisplayRoomStateExtras(room) {
     currentRoundPlaylistNames: playlistNames,
     showNightBoard: room.showNightBoard === true,
     sponsorScreen: sponsorScreenForClient(room),
+    ...(ladder && ladder.length >= 2 ? { patternPrizeLadder: ladder } : {}),
   };
+}
+
+function markCardDisqualifiedStages(card, stageIds) {
+  if (!card || !Array.isArray(stageIds) || stageIds.length === 0) return;
+  if (!Array.isArray(card.disqualifiedStageIds)) card.disqualifiedStageIds = [];
+  for (const id of stageIds) {
+    const s = String(id || '').trim();
+    if (s && !card.disqualifiedStageIds.includes(s)) card.disqualifiedStageIds.push(s);
+  }
 }
 
 function snippetElapsedMsForRoom(room) {
@@ -7842,14 +7863,41 @@ io.on('connection', (socket) => {
         customMatchAllowMirror,
         customMatchAnywhere,
         customPatternName: incomingCustomPatternName,
+        patternPrizeLadder: incomingPrizeLadder,
       } = data;
       const room = rooms.get(roomId);
       if (!room) return;
       const isCurrentHost = room && (room.host === socket.id || (room.players.get(socket.id) && room.players.get(socket.id).isHost));
       if (!isCurrentHost) return;
+
+      const incomingLadder = normalizePatternPrizeLadder(incomingPrizeLadder);
+      if (incomingLadder && incomingLadder.length >= 2) {
+        // Prep / between-rounds: configure parallel stages (claims cleared).
+        room.patternPrizeLadder = cloneLadderForNewRound(incomingLadder, { newIds: false });
+        const first = room.patternPrizeLadder[0];
+        room.pattern = canonicalHostBingoPattern(first.pattern || 'line');
+        room.linesRequired =
+          room.pattern === 'line'
+            ? normalizeLinesRequiredSrv(first.linesRequired)
+            : 1;
+        room.customPattern = undefined;
+        room.patternComposite = undefined;
+        room.customPatternName = '';
+        room.customPatternReverse = false;
+        room.customPatternAllowRotation = false;
+        room.customPatternAllowMirror = false;
+        room.customPatternAnywhere = false;
+        io.to(roomId).emit('pattern-updated', patternMetaForClient(room));
+        routineServerLog(
+          `🎯 Prize ladder set (${room.patternPrizeLadder.length} stages) for room ${roomId}`,
+        );
+        return;
+      }
+
       const allowed = ALLOWED_BINGO_PATTERNS;
       const canonPattern = canonicalHostBingoPattern(pattern);
       room.pattern = allowed.has(canonPattern) ? canonPattern : 'line';
+      room.patternPrizeLadder = null;
       room.customPatternReverse = false;
       room.customPatternAllowRotation = false;
       room.customPatternAllowMirror = false;
@@ -8381,6 +8429,28 @@ io.on('connection', (socket) => {
       });
       return;
     }
+    if (ladderIsActive(room)) {
+      if (allLadderStagesClaimed(room.patternPrizeLadder)) {
+        socket.emit('bingo-result', {
+          success: false,
+          reason: 'All prize stages for this round are already claimed.',
+        });
+        return;
+      }
+      const openForCard = openLadderStages(
+        room.patternPrizeLadder,
+        bingoCard.disqualifiedStageIds || [],
+      );
+      if (openForCard.length === 0) {
+        socket.emit('bingo-result', {
+          success: false,
+          reason:
+            'This card already claimed its open prize stages — keep marking for other stages on another card, or wait for the next round.',
+          cardDisqualified: true,
+        });
+        return;
+      }
+    }
     
     if (player.hasBingo) {
       socket.emit('bingo-result', { success: false, reason: 'You have already called bingo!' });
@@ -8585,6 +8655,9 @@ io.on('connection', (socket) => {
         sourceCardList.findIndex((c) => c.cardId && c.cardId === sourceCard.cardId) >= 0
           ? sourceCardList.findIndex((c) => c.cardId && c.cardId === sourceCard.cardId) + 1
           : 1;
+      const matchedStages = Array.isArray(validationResult.matchedStages)
+        ? validationResult.matchedStages
+        : [];
       const verificationData = {
         playerId: socket.id,
         participantId: player.participantId || null,
@@ -8605,6 +8678,12 @@ io.on('connection', (socket) => {
         validationReason: validationResult.reason,
         winningPatternPositions: winningPatternPositions, // Positions that form the winning pattern
         winningPatternType: validationResult.type || room.pattern, // Type of winning pattern
+        ...(matchedStages.length
+          ? {
+              matchedStages,
+              patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+            }
+          : {}),
         // Add debug info for troubleshooting
         debugInfo: {
           totalCalledIds: calledIds.length,
@@ -8855,9 +8934,19 @@ io.on('connection', (socket) => {
       }
       let winningCardPayload = null;
       let winningPositions = [];
+      let matchedStages = Array.isArray(headData.matchedStages) ? headData.matchedStages : [];
       if (sourceCard && Array.isArray(sourceCard.squares)) {
         const validationResult = validateBingoForPattern(sourceCard, room);
+        if (Array.isArray(validationResult.matchedStages) && validationResult.matchedStages.length) {
+          matchedStages = validationResult.matchedStages;
+        }
         winningPositions = getWinningPatternPositions(sourceCard, room, validationResult);
+        if (!winningPositions.length && matchedStages.length) {
+          for (const m of matchedStages) {
+            for (const p of m.winningPositions || []) winningPositions.push(p);
+          }
+          winningPositions = [...new Set(winningPositions)];
+        }
         if (!winningPositions.length) {
           winningPositions = sourceCard.squares.filter((s) => s.marked).map((s) => s.position);
         }
@@ -8877,9 +8966,8 @@ io.on('connection', (socket) => {
         };
       }
       
-      // Store round winner (prize/name from Start Game) before display events
+      // Store round winner(s) before display events
       if (!room.roundWinners) room.roundWinners = [];
-      const winnerPrize = sanitizeRoundPrizeText(room.currentRoundPrize || '');
       const winnerRoundName =
         sanitizeRoundNameText(room.currentRoundName || '') ||
         `Round ${(room.roundWinners.length || 0) + 1}`;
@@ -8887,23 +8975,88 @@ io.on('connection', (socket) => {
       if (typeof room.liveNightBoardRoundNumber !== 'number') {
         room.liveNightBoardRoundNumber = (room.roundWinners.length || 0) + 1;
       }
-      const roundWinnerEntry = {
-        roundNumber: room.liveNightBoardRoundNumber,
-        playerName: player.name,
-        avatar: typeof player.avatar === 'string' ? player.avatar : '',
-        playerId: resolvedPlayerId,
-        timestamp: new Date().toISOString(),
-        continued: keepPlayingEarly === true,
-        ...(winnerPrize ? { prize: winnerPrize } : {}),
-        ...(winnerRoundName ? { roundName: winnerRoundName } : {}),
-      };
-      room.roundWinners.push(roundWinnerEntry);
+
+      const ladderActive = ladderIsActive(room);
+      const awardedStageIds = [];
+      if (ladderActive && matchedStages.length > 0) {
+        const atMs = Date.now();
+        for (const match of matchedStages) {
+          const stage = (room.patternPrizeLadder || []).find((s) => s && s.id === match.id);
+          if (!stage || stage.claimedBy) continue;
+          stage.claimedBy = {
+            playerName: player.name,
+            playerId: resolvedPlayerId,
+            avatar: typeof player.avatar === 'string' ? player.avatar : '',
+            ...(claimedCardId || sourceCard?.cardId
+              ? { cardId: String(claimedCardId || sourceCard.cardId) }
+              : {}),
+            atMs,
+          };
+          awardedStageIds.push(stage.id);
+          const stagePrize = sanitizeRoundPrizeText(stage.prize || match.prize || '');
+          const stageLabel = defaultStageLabel(stage);
+          room.roundWinners.push({
+            roundNumber: room.liveNightBoardRoundNumber,
+            playerName: player.name,
+            avatar: typeof player.avatar === 'string' ? player.avatar : '',
+            playerId: resolvedPlayerId,
+            timestamp: new Date(atMs).toISOString(),
+            continued: keepPlayingEarly === true,
+            stageId: stage.id,
+            stageLabel,
+            ...(stagePrize ? { prize: stagePrize } : {}),
+            roundName: `${winnerRoundName} · ${stageLabel}`,
+          });
+        }
+        if (sourceCard) markCardDisqualifiedStages(sourceCard, awardedStageIds);
+      } else {
+        const winnerPrize = sanitizeRoundPrizeText(room.currentRoundPrize || '');
+        room.roundWinners.push({
+          roundNumber: room.liveNightBoardRoundNumber,
+          playerName: player.name,
+          avatar: typeof player.avatar === 'string' ? player.avatar : '',
+          playerId: resolvedPlayerId,
+          timestamp: new Date().toISOString(),
+          continued: keepPlayingEarly === true,
+          ...(winnerPrize ? { prize: winnerPrize } : {}),
+          ...(winnerRoundName ? { roundName: winnerRoundName } : {}),
+        });
+      }
+
+      const stagesRemain =
+        ladderActive && !allLadderStagesClaimed(room.patternPrizeLadder);
+      // Host force-end always ends; otherwise auto-continue while stages remain.
+      let keepPlaying = continueRound === true;
+      if (ladderActive && stagesRemain && keepPlayingEarly) {
+        keepPlaying = true;
+      }
+      if (ladderActive && !stagesRemain) {
+        keepPlaying = false;
+      }
+
+      const displayPrize =
+        awardedStageIds.length > 0
+          ? (room.patternPrizeLadder || [])
+              .filter((s) => awardedStageIds.includes(s.id))
+              .map((s) => sanitizeRoundPrizeText(s.prize || '') || defaultStageLabel(s))
+              .filter(Boolean)
+              .join(' · ')
+          : sanitizeRoundPrizeText(room.currentRoundPrize || '');
+      const awardedStageSummaries =
+        awardedStageIds.length > 0
+          ? (room.patternPrizeLadder || [])
+              .filter((s) => awardedStageIds.includes(s.id))
+              .map((s) => ({
+                id: s.id,
+                label: defaultStageLabel(s),
+                prize: sanitizeRoundPrizeText(s.prize || ''),
+              }))
+          : [];
+
       // Approval shows the winner card only — winners list waits until the host advances.
       clearNightBoardAutoHideTimer(room);
       room.showNightBoard = false;
 
-      // NOW emit the actual winner event for public display
-      const keepPlaying = continueRound === true;
       const bingoCalledPayload = { 
         playerId: resolvedPlayerId, 
         playerName: player.name,
@@ -8916,12 +9069,18 @@ io.on('connection', (socket) => {
         pattern: room.pattern || 'line',
         winningCard: winningCardPayload,
         winningPositions,
-        prize: winnerPrize || null,
+        prize: displayPrize || null,
         roundName: winnerRoundName || null,
-        roundNumber: roundWinnerEntry.roundNumber,
+        roundNumber: room.liveNightBoardRoundNumber,
         roundWinners: room.roundWinners,
         showNightBoard: false,
         continueRound: keepPlaying,
+        ...(awardedStageSummaries.length
+          ? {
+              awardedStages: awardedStageSummaries,
+              patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+            }
+          : {}),
       };
       storeLastDisplayWinnerFromBingoCalled(room, bingoCalledPayload);
       io.to(roomId).emit('bingo-called', bingoCalledPayload);
@@ -8935,12 +9094,24 @@ io.on('connection', (socket) => {
           .catch((e) => console.warn('recordBingoWon achievements:', e?.message || e));
       }
 
-      // Award & keep playing: celebrate, DQ that card, resume (do not end the round).
+      // Award & keep playing: celebrate, resume (do not end the round).
       if (keepPlaying) {
         const dqCardId =
           claimedCardId ||
           (sourceCard && sourceCard.cardId ? String(sourceCard.cardId) : null);
-        disqualifyPlayerBingoCard(player, dqCardId);
+        // Ladder: card can still chase remaining stages — only stage-DQ, not full card DQ.
+        if (!ladderActive || !stagesRemain) {
+          disqualifyPlayerBingoCard(player, dqCardId);
+        } else if (sourceCard) {
+          markCardDisqualifiedStages(sourceCard, awardedStageIds);
+          // Persist card DQ stages back into room maps
+          const cards = playerBingoCards.asBingoCardList(
+            room.bingoCards?.get(resolvedPlayerId) || player.bingoCards || [sourceCard],
+          );
+          const idx = cards.findIndex((c) => c && c.cardId && c.cardId === sourceCard.cardId);
+          if (idx >= 0) cards[idx] = sourceCard;
+          storePlayerBingoCards(room, resolvedPlayerId, player, cards, sourceCard.cardId || null);
+        }
         // Session one-win policy still blocks this player from another official pause/win.
         if (bingoWinPolicyForRoom(room) === 'one_win') {
           player.hasOfficialBingoWin = true;
@@ -8960,9 +9131,15 @@ io.on('connection', (socket) => {
           gameEnded: false,
           roundComplete: false,
           continued: true,
-          disqualifiedCardId: dqCardId,
-          roundNumber: room.roundWinners.length,
-          message: `${player.name} wins — round continues (winning card disqualified).`,
+          disqualifiedCardId: ladderActive && stagesRemain ? null : dqCardId,
+          awardedStages: awardedStageSummaries,
+          roundWinners: room.roundWinners,
+          patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+          roundNumber: room.liveNightBoardRoundNumber || room.roundWinners.length,
+          message:
+            ladderActive && stagesRemain
+              ? `${player.name} awarded — round continues for remaining prize stages.`
+              : `${player.name} wins — round continues (winning card disqualified).`,
         };
         let hostsNotified = 0;
         room.players.forEach((playerData, hostSocketId) => {
@@ -9035,8 +9212,11 @@ io.on('connection', (socket) => {
               avatar: typeof player.avatar === 'string' ? player.avatar : '',
               gameEnded: false,
               roundComplete: true,
-              roundNumber: room.roundWinners.length,
-              message: `Round ${room.roundWinners.length} complete - ${player.name} wins!`,
+              awardedStages: awardedStageSummaries,
+              roundWinners: room.roundWinners,
+              patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+              roundNumber: room.liveNightBoardRoundNumber || room.roundWinners.length,
+              message: `Round ${room.liveNightBoardRoundNumber || room.roundWinners.length} complete - ${player.name} wins!`,
               options: {
                 nextRound: true,
                 endGame: true,
@@ -9060,8 +9240,11 @@ io.on('connection', (socket) => {
             avatar: typeof player.avatar === 'string' ? player.avatar : '',
             gameEnded: false,
             roundComplete: true,
-            roundNumber: room.roundWinners.length,
-            message: `Round ${room.roundWinners.length} complete - ${player.name} wins!`,
+            awardedStages: awardedStageSummaries,
+            roundWinners: room.roundWinners,
+            patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+            roundNumber: room.liveNightBoardRoundNumber || room.roundWinners.length,
+            message: `Round ${room.liveNightBoardRoundNumber || room.roundWinners.length} complete - ${player.name} wins!`,
             options: {
               nextRound: true,
               endGame: true,
@@ -9836,7 +10019,7 @@ io.on('connection', (socket) => {
   // hostOnly not used here: start-game may recreate a missing room for the owner before host binds.
   socketGate.on(socket, 'start-game', { requireRoomId: true }, async (data) => {
     routineServerLog('🎮 Start game event received:', data);
-    const { roomId, playlists, snippetLength = 30, deviceId, songList, lockedPlayOrder, randomStarts = 'none', pattern: incomingPattern, customMask: incomingCustomMask, patternComposite: incomingPatternComposite, linesRequired: incomingLinesRequired, customMatchReverse: incomingCustomReverse, customMatchAllowRotation: incomingCustomRot, customMatchAllowMirror: incomingCustomMir, customMatchAnywhere: incomingCustomAnywhere, customPatternName: incomingCustomPatternName, freeSpace, savedRoundPlayback, savedRoundId, roundName: incomingRoundName, prize: incomingRoundPrize } = data;
+    const { roomId, playlists, snippetLength = 30, deviceId, songList, lockedPlayOrder, randomStarts = 'none', pattern: incomingPattern, customMask: incomingCustomMask, patternComposite: incomingPatternComposite, linesRequired: incomingLinesRequired, customMatchReverse: incomingCustomReverse, customMatchAllowRotation: incomingCustomRot, customMatchAllowMirror: incomingCustomMir, customMatchAnywhere: incomingCustomAnywhere, customPatternName: incomingCustomPatternName, patternPrizeLadder: incomingPrizeLadder, freeSpace, savedRoundPlayback, savedRoundId, roundName: incomingRoundName, prize: incomingRoundPrize } = data;
     const room = rooms.get(roomId);
     
     routineServerLog('🔍 Room found:', !!room);
@@ -9971,6 +10154,26 @@ io.on('connection', (socket) => {
           room.customPatternAllowRotation = false;
           room.customPatternAllowMirror = false;
           room.customPatternAnywhere = false;
+        }
+
+        {
+          const seeded = cloneLadderForNewRound(
+            normalizePatternPrizeLadder(incomingPrizeLadder),
+            { newIds: false },
+          );
+          if (seeded && seeded.length >= 2) {
+            room.patternPrizeLadder = seeded;
+            // Chrome pattern = first unclaimed stage for legacy UI.
+            const first = seeded[0];
+            if (first?.pattern) {
+              room.pattern = canonicalHostBingoPattern(first.pattern);
+              if (room.pattern === 'line') {
+                room.linesRequired = normalizeLinesRequiredSrv(first.linesRequired);
+              }
+            }
+          } else {
+            room.patternPrizeLadder = null;
+          }
         }
 
         const savedRoundSongs =
@@ -14732,6 +14935,15 @@ function getWinningPatternPositions(card, room, validationResult) {
   }
   
   const isMarkedSquareValid = (square) => isMarkedSquareValidPlayed(square, playedSongIds);
+
+  // Prize ladder / multi-stage: prefer union positions from matched open stages.
+  if (
+    validationResult?.ladderAward &&
+    Array.isArray(validationResult?.winningPositions) &&
+    validationResult.winningPositions.length > 0
+  ) {
+    return validationResult.winningPositions;
+  }
   
   if (pattern === 'composite' && Array.isArray(validationResult?.winningPositions) && validationResult.winningPositions.length > 0) {
     return validationResult.winningPositions;

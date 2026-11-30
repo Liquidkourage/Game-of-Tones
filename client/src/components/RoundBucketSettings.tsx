@@ -18,6 +18,12 @@ import {
   type SavedCustomPattern,
 } from '../patternDefinitions';
 import HostPatternMiniPreview from './HostPatternMiniPreview';
+import HostPatternPrizeLadderEditor from './host/HostPatternPrizeLadderEditor';
+import {
+  ladderFromLegacyPattern,
+  ladderIsActiveClient,
+  type PatternPrizeStage,
+} from '../utils/patternPrizeLadder';
 
 export interface RoundBucketSettingsRound {
   id: string;
@@ -35,6 +41,8 @@ export interface RoundBucketSettingsRound {
   savedMixSnapshot?: { songs: { length: number }; mixGeometry: string; savedAt: number };
   /** Optional prize shown on projector + night winners board. */
   prize?: string;
+  /** Parallel prize stages (≥2 enables multi-winner ladder). null clears ladder mode. */
+  patternPrizeLadder?: PatternPrizeStage[] | null;
 }
 
 export interface RoundBucketBingoPatch {
@@ -48,6 +56,7 @@ export interface RoundBucketBingoPatch {
   customMatchAllowMirror?: boolean;
   customMatchAnywhere?: boolean;
   prize?: string;
+  patternPrizeLadder?: PatternPrizeStage[] | null;
 }
 
 interface RoundBucketSettingsProps {
@@ -229,11 +238,22 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
     onEditCustomPattern(roundIndex, selectedSavedCustom);
   };
 
+  const ladderStages: PatternPrizeStage[] = Array.isArray(round.patternPrizeLadder)
+    ? round.patternPrizeLadder
+    : ladderFromLegacyPattern({
+        pattern: pattern,
+        linesRequired: round.linesRequired,
+        prize: round.prize || '',
+      });
+  const ladderActive = ladderIsActiveClient(round.patternPrizeLadder);
+
   return (
     <div className="round-bucket-settings host-ui">
       <div className="round-bucket-settings__row">
         <label className="round-bucket-settings__field round-bucket-settings__field--prize">
-          <span className="round-bucket-settings__label">Prize</span>
+          <span className="round-bucket-settings__label">
+            {ladderActive ? 'Default prize (fallback)' : 'Prize'}
+          </span>
           <input
             type="text"
             className="round-bucket-settings__input"
@@ -245,9 +265,37 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
         </label>
       </div>
 
+      <HostPatternPrizeLadderEditor
+        stages={ladderStages}
+        onChange={(next) => {
+          if (next.length >= 2) {
+            onUpdateBingo(roundIndex, {
+              patternPrizeLadder: next,
+              bingoPattern: (next[0]?.pattern as BingoPattern) || 'line',
+              linesRequired:
+                next[0]?.pattern === 'line' ? normalizeLinesRequired(next[0].linesRequired) : undefined,
+              prize: next.map((s) => (s.prize || '').trim()).filter(Boolean).join(' · ') || round.prize,
+            });
+          } else {
+            const only = next[0];
+            onUpdateBingo(roundIndex, {
+              patternPrizeLadder: null,
+              bingoPattern: (only?.pattern as BingoPattern) || pattern,
+              linesRequired:
+                only?.pattern === 'line'
+                  ? normalizeLinesRequired(only.linesRequired)
+                  : undefined,
+              prize: only?.prize ?? round.prize,
+            });
+          }
+        }}
+      />
+
       <div className="round-bucket-settings__row">
         <label className="round-bucket-settings__field">
-          <span className="round-bucket-settings__label">Pattern</span>
+          <span className="round-bucket-settings__label">
+            {ladderActive ? 'Primary pattern (chrome)' : 'Pattern'}
+          </span>
           <select
             className="round-bucket-settings__select"
             value={category}

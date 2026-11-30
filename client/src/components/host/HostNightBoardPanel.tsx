@@ -2,6 +2,11 @@ import React, { useRef, useState } from 'react';
 import PlayerAvatar from '../PlayerAvatar';
 import NightBoardPoster from '../NightBoardPoster';
 import { downloadNightBoardPngFromElement } from '../../utils/downloadNightBoardPng';
+import {
+  defaultStageLabel,
+  ladderIsActiveClient,
+  type PatternPrizeStage,
+} from '../../utils/patternPrizeLadder';
 
 export type NightBoardWinner = {
   roundNumber: number;
@@ -9,6 +14,8 @@ export type NightBoardWinner = {
   avatar?: string;
   prize?: string;
   roundName?: string;
+  stageId?: string;
+  stageLabel?: string;
 };
 
 export type NightBoardPlannedRound = {
@@ -18,6 +25,8 @@ export type NightBoardPlannedRound = {
   /** Local stamp when round completed (backup if server roundWinners not yet restored). */
   winnerName?: string;
   winnerAvatar?: string;
+  /** Parallel prize stages for this round (config + live claimedBy when available). */
+  patternPrizeLadder?: PatternPrizeStage[] | null;
 };
 
 type HostNightBoardPanelProps = {
@@ -28,7 +37,45 @@ type HostNightBoardPanelProps = {
   className?: string;
   roomId?: string;
   venueTitle?: string;
+  /** Live room ladder (claimedBy) when the active round is mid-play. */
+  liveLadder?: PatternPrizeStage[] | null;
+  liveRoundIndex?: number;
 };
+
+type BoardRow = {
+  key: string;
+  label: string;
+  prize: string;
+  winner: string;
+  avatar: string;
+  done: boolean;
+};
+
+function winnersForRound(winners: NightBoardWinner[], roundNumber: number): NightBoardWinner[] {
+  return winners.filter((w) => Number(w.roundNumber) === roundNumber);
+}
+
+function stageWinnerFromLadder(
+  stage: PatternPrizeStage,
+  roundWinners: NightBoardWinner[],
+): { name: string; avatar: string; prize: string } | null {
+  if (stage.claimedBy?.playerName) {
+    return {
+      name: stage.claimedBy.playerName,
+      avatar: stage.claimedBy.avatar || '',
+      prize: (stage.prize || '').trim(),
+    };
+  }
+  const fromBoard = roundWinners.find((w) => w.stageId && w.stageId === stage.id);
+  if (fromBoard?.playerName) {
+    return {
+      name: fromBoard.playerName,
+      avatar: fromBoard.avatar || '',
+      prize: (fromBoard.prize || stage.prize || '').trim(),
+    };
+  }
+  return null;
+}
 
 const HostNightBoardPanel: React.FC<HostNightBoardPanelProps> = ({
   plannedRounds,
@@ -38,38 +85,62 @@ const HostNightBoardPanel: React.FC<HostNightBoardPanelProps> = ({
   className,
   roomId,
   venueTitle,
+  liveLadder,
+  liveRoundIndex,
 }) => {
   const posterRef = useRef<HTMLDivElement>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  const winnerByRound = new Map<number, NightBoardWinner>();
-  winners.forEach((w) => {
-    if (typeof w.roundNumber === 'number') winnerByRound.set(w.roundNumber, w);
-  });
-
-  const rows =
+  const rows: BoardRow[] =
     plannedRounds.length > 0
-      ? plannedRounds.map((r, i) => {
-          const winner = winnerByRound.get(i + 1);
+      ? plannedRounds.flatMap((r, i) => {
+          const roundNumber = i + 1;
+          const roundWinners = winnersForRound(winners, roundNumber);
+          const ladder =
+            liveRoundIndex === i && ladderIsActiveClient(liveLadder)
+              ? liveLadder!
+              : ladderIsActiveClient(r.patternPrizeLadder)
+                ? r.patternPrizeLadder!
+                : null;
+
+          if (ladder && ladder.length >= 2) {
+            const roundName = r.name || `Round ${roundNumber}`;
+            return ladder.map((stage) => {
+              const claimed = stageWinnerFromLadder(stage, roundWinners);
+              const stageLabel = defaultStageLabel(stage);
+              return {
+                key: `round-${roundNumber}-stage-${stage.id}`,
+                label: `${roundName} · ${stageLabel}`,
+                prize: (claimed?.prize || stage.prize || '').trim() || '—',
+                winner: claimed?.name || '—',
+                avatar: claimed?.avatar || '',
+                done: Boolean(claimed),
+              };
+            });
+          }
+
+          const winner = roundWinners[0];
           const stampedName = r.winnerName?.trim() || '';
           const name = winner?.playerName?.trim() || stampedName || '—';
           const done =
             Boolean(winner) ||
             (r.status === 'completed' && Boolean(stampedName)) ||
             name !== '—';
-          return {
-            key: `round-${i + 1}`,
-            label: r.name || `Round ${i + 1}`,
-            prize: (winner?.prize || r.prize || '').trim() || '—',
-            winner: name,
-            avatar: winner?.avatar || r.winnerAvatar || '',
-            done,
-          };
+          return [
+            {
+              key: `round-${roundNumber}`,
+              label: r.name || `Round ${roundNumber}`,
+              prize: (winner?.prize || r.prize || '').trim() || '—',
+              winner: name,
+              avatar: winner?.avatar || r.winnerAvatar || '',
+              done,
+            },
+          ];
         })
-      : winners.map((w) => ({
-          key: `winner-${w.roundNumber}`,
-          label: w.roundName || `Round ${w.roundNumber}`,
+      : winners.map((w, idx) => ({
+          key: `winner-${w.roundNumber}-${w.stageId || idx}`,
+          label: w.roundName || (w.stageLabel ? `Round ${w.roundNumber} · ${w.stageLabel}` : `Round ${w.roundNumber}`),
           prize: (w.prize || '').trim() || '—',
           winner: w.playerName || '—',
           avatar: w.avatar || '',

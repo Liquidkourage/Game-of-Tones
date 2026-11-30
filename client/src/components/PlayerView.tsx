@@ -97,6 +97,15 @@ interface GameState {
   customMatchAnywhere?: boolean;
   /** Audience label for custom shapes (server / host). */
   customPatternName?: string;
+  /** Parallel open prize stages (≥2) — WIN WITH lists unclaimed stages. */
+  patternPrizeLadder?: Array<{
+    id: string;
+    pattern: string;
+    linesRequired?: number;
+    label?: string;
+    prize?: string;
+    claimedBy?: { playerName?: string };
+  }>;
 }
 
 interface VenueBranding {
@@ -256,6 +265,7 @@ function patternFieldsFromServerPayload(
     | 'customMatchAllowMirror'
     | 'customMatchAnywhere'
     | 'customPatternName'
+    | 'patternPrizeLadder'
   >,
 ): Pick<
   GameState,
@@ -268,6 +278,7 @@ function patternFieldsFromServerPayload(
   | 'customMatchAllowMirror'
   | 'customMatchAnywhere'
   | 'customPatternName'
+  | 'patternPrizeLadder'
 > {
   const raw =
     typeof data?.pattern === 'string' && data.pattern.length > 0
@@ -294,6 +305,13 @@ function patternFieldsFromServerPayload(
       ? normalizePatternComposite(data?.patternComposite) ?? prev?.patternComposite ?? undefined
       : undefined;
 
+  const ladder =
+    Array.isArray(data?.patternPrizeLadder) && data.patternPrizeLadder.length >= 2
+      ? data.patternPrizeLadder
+      : Array.isArray(prev?.patternPrizeLadder) && (prev?.patternPrizeLadder?.length || 0) >= 2
+        ? prev?.patternPrizeLadder
+        : undefined;
+
   if (pattern === 'custom') {
     const nameFromServer =
       typeof data?.customPatternName === 'string' ? data.customPatternName.trim().slice(0, 80) : null;
@@ -307,6 +325,7 @@ function patternFieldsFromServerPayload(
       customMatchAllowMirror: !!data?.customMatchAllowMirror,
       customMatchAnywhere: !!data?.customMatchAnywhere,
       customPatternName: nameFromServer != null ? nameFromServer : prev?.customPatternName || '',
+      ...(ladder ? { patternPrizeLadder: ladder } : {}),
     };
   }
 
@@ -320,6 +339,7 @@ function patternFieldsFromServerPayload(
     customMatchAllowMirror: false,
     customMatchAnywhere: false,
     customPatternName: undefined,
+    ...(ladder ? { patternPrizeLadder: ladder } : {}),
   };
 }
 
@@ -2584,7 +2604,23 @@ const PlayerView: React.FC = () => {
     custom: 'Custom pattern',
     composite: 'Combo pattern',
   };
-  const currentPatternLabel = patternLabelMap[gameState.pattern] || 'Pattern live';
+  const ladderOpenSummary =
+    Array.isArray(gameState.patternPrizeLadder) && gameState.patternPrizeLadder.length >= 2
+      ? gameState.patternPrizeLadder
+          .filter((s) => !s.claimedBy)
+          .map((s) => {
+            const label =
+              (s.label || '').trim() ||
+              (s.pattern === 'line'
+                ? `${normalizeLinesRequired(s.linesRequired ?? 1)} line`
+                : patternLabelMap[s.pattern || ''] || s.pattern || 'Stage');
+            const prize = (s.prize || '').trim();
+            return prize ? `${label} (${prize})` : label;
+          })
+          .join(' · ')
+      : '';
+  const currentPatternLabel =
+    ladderOpenSummary || patternLabelMap[gameState.pattern] || 'Pattern live';
 
   const renderBingoCard = () => {
     const singleOneBy75Playlist =
@@ -2804,6 +2840,7 @@ const PlayerView: React.FC = () => {
               customMatchAnywhere={gameState.customMatchAnywhere}
               customPatternName={gameState.customPatternName}
               patternComposite={gameState.patternComposite}
+              labelOverride={ladderOpenSummary || undefined}
               card={bingoCard}
             />
           ) : null}
@@ -3163,9 +3200,10 @@ const PlayerView: React.FC = () => {
                       customMatchReverse={gameState.customMatchReverse}
                       customMatchAllowRotation={gameState.customMatchAllowRotation}
                       customMatchAllowMirror={gameState.customMatchAllowMirror}
-              customMatchAnywhere={gameState.customMatchAnywhere}
+                      customMatchAnywhere={gameState.customMatchAnywhere}
                       customPatternName={gameState.customPatternName}
                       patternComposite={gameState.patternComposite}
+                      labelOverride={ladderOpenSummary || undefined}
                     />
                   ) : null}
                 </div>

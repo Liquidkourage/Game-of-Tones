@@ -1,0 +1,87 @@
+.host-prize-ladder {
+  margin: 12px 0 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 255, 136, 0.22);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.host-prize-ladder__intro strong {
+  display: block;
+  color: #00ff88;
+  font-size: 0.95rem;
+  margin-bottom: 4px;
+}
+
+.host-prize-ladder__intro p {
+  margin: 0 0 10px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.host-prize-ladder__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.host-prize-ladder__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.host-prize-ladder__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 120px;
+}
+
+.host-prize-ladder__field--narrow {
+  min-width: 72px;
+  max-width: 88px;
+}
+
+.host-prize-ladder__field--grow {
+  flex: 1 1 160px;
+}
+
+.host-prize-ladder__field span {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.host-prize-ladder__field select,
+.host-prize-ladder__field input {
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  padding: 8px 10px;
+  font-size: 0.9rem;
+}
+
+.host-prize-ladder__remove {
+  white-space: nowrap;
+}
+
+.host-prize-ladder__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.host-prize-ladder__hint {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.55);
+}

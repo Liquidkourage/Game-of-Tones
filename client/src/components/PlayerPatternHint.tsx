@@ -17,6 +17,8 @@ export type PlayerPatternHintProps = {
   customMatchAnywhere?: boolean;
   customPatternName?: string;
   patternComposite?: PatternCompositeSpec | null;
+  /** Override label (e.g. open prize-ladder stages). */
+  labelOverride?: string;
   /** Active card — used for line-mode spaces/lines progress. */
   card?: { squares: Array<{ position: string; marked?: boolean; isFreeSpace?: boolean; songId?: string }> } | null;
 };
@@ -32,18 +34,25 @@ const PlayerPatternHint: React.FC<PlayerPatternHintProps> = ({
   customMatchAnywhere,
   customPatternName,
   patternComposite,
+  labelOverride,
   card,
 }) => {
-  const label = useMemo(
-    () =>
-      getPatternHintLabel(pattern, {
-        linesRequired,
-        patternComposite,
-        customPatternName,
-        customMatchAnywhere,
-      }),
-    [pattern, linesRequired, patternComposite, customPatternName, customMatchAnywhere],
-  );
+  const label = useMemo(() => {
+    if (labelOverride && labelOverride.trim()) return labelOverride.trim();
+    return getPatternHintLabel(pattern, {
+      linesRequired,
+      patternComposite,
+      customPatternName,
+      customMatchAnywhere,
+    });
+  }, [
+    labelOverride,
+    pattern,
+    linesRequired,
+    patternComposite,
+    customPatternName,
+    customMatchAnywhere,
+  ]);
 
   const lineProgress = useMemo(() => {
     if (pattern !== 'line' || !card) return null;
