@@ -44,6 +44,7 @@ import {
   Download,
   ExternalLink,
   Inbox,
+  RefreshCw,
 } from 'lucide-react';
 import io from 'socket.io-client';
 import { API_BASE, SOCKET_URL, ENABLE_YOUTUBE_MUSIC, ENABLE_APPLE_MUSIC } from '../config';
@@ -2020,6 +2021,10 @@ const HostView: React.FC = () => {
   const [peekError, setPeekError] = useState<string | null>(null);
   const [peekSourceNote, setPeekSourceNote] = useState<string | null>(null);
   const peekTracksGenRef = useRef(0);
+  /** Per-playlist refresh from the rounds / selected-round list (explicit host action). */
+  const [refreshingAssignedPlaylistId, setRefreshingAssignedPlaylistId] = useState<string | null>(
+    null,
+  );
   /** Five playlists: cross-playlist dedup leaves a column short of 15 unique tracks (precheck blocks finalize; server uses fallback). */
   const [fiveByFifteenInsufficientModal, setFiveByFifteenInsufficientModal] = useState<{
     variant: 'blocked' | 'fallback';
@@ -11043,6 +11048,208 @@ const HostView: React.FC = () => {
     [playlistsForRoundPlanner, catalogPackOptions, leftoversVirtualPlaylist, requestsVirtualPlaylist],
   );
 
+  /**
+   * Explicit host action: refresh one assigned playlist’s title / description / track list
+   * from Spotify (or YT/Apple). Never used for shelf auto-hydrate.
+   */
+  const refreshRoundAssignedPlaylist = useCallback(
+    async (playlistId: string) => {
+      const playlist = resolvePlaylistForRoundAssign(playlistId);
+      if (!playlist) {
+        showToast('That playlist is not in your library.', 'error');
+        return;
+      }
+      if (isLeftoversPlaylistId(playlist.id) || isRequestsPlaylistId(playlist.id)) {
+        showToast('Virtual round playlists refresh from tonight’s game, not Spotify.', 'info');
+        return;
+      }
+      if (gameStateRef.current === 'playing') {
+        showToast('Finish or pause the live round before refreshing a playlist from Spotify.', 'info');
+        return;
+      }
+      if (refreshingAssignedPlaylistId) return;
+
+      const id = String(playlist.id);
+      const canon = canonicalPlaylistIdForMatch(id);
+      setRefreshingAssignedPlaylistId(id);
+
+      const yt = playlist.youtubeMusic === true;
+      const apple = playlist.appleMusic === true;
+      const catalog = playlist.catalog === true;
+
+      try {
+        let nextName = playlist.name;
+        let nextDescription =
+          typeof playlist.description === 'string' ? playlist.description : undefined;
+        let nextListedTracks =
+          typeof playlist.tracks === 'number' && Number.isFinite(playlist.tracks)
+            ? playlist.tracks
+            : 0;
+        let tracksLoaded = 0;
+
+        // 1) Metadata (Spotify / catalog) — title, description, listed total.
+        if (!yt && !apple) {
+          const metaRes = await hostFetch(
+            `${API_BASE || ''}/api/spotify/playlist-metadata/${encodeURIComponent(id)}`,
+            { cache: 'no-store' },
+          );
+          const metaJson = (await metaRes.json().catch(() => ({}))) as {
+            success?: boolean;
+            playlist?: {
+              id?: string;
+              name?: string;
+              description?: string | null;
+              tracks?: number;
+            };
+            message?: string;
+            error?: string;
+          };
+          if (!metaRes.ok) {
+            throw new Error(
+              metaJson.message ||
+                metaJson.error ||
+                `Could not refresh playlist details (${metaRes.status}).`,
+            );
+          }
+          if (metaJson.playlist) {
+            if (typeof metaJson.playlist.name === 'string' && metaJson.playlist.name.trim()) {
+              nextName = metaJson.playlist.name.trim();
+            }
+            if (typeof metaJson.playlist.description === 'string') {
+              nextDescription = metaJson.playlist.description;
+            }
+            if (
+              typeof metaJson.playlist.tracks === 'number' &&
+              Number.isFinite(metaJson.playlist.tracks) &&
+              metaJson.playlist.tracks >= 0
+            ) {
+              nextListedTracks = metaJson.playlist.tracks;
+            }
+            playlistDescResolvedRef.current.add(canon);
+          }
+        }
+
+        // 2) Full track list with refresh=1 (bypass Tempo track cache).
+        const qs = new URLSearchParams();
+        if (nextName) qs.set('playlistName', nextName);
+        qs.set('refresh', '1');
+        const q = qs.toString();
+        const tracksUrl = yt
+          ? `${API_BASE || ''}/api/youtube/music/playlist/${encodeURIComponent(id)}/items?${q}`
+          : apple
+            ? `${API_BASE || ''}/api/apple/music/playlist/${encodeURIComponent(id)}/tracks?${q}`
+            : catalog
+              ? `${API_BASE || ''}/api/spotify/catalog/playlist/${encodeURIComponent(id)}/tracks?${q}`
+              : `${API_BASE || ''}/api/spotify/playlist-tracks/${encodeURIComponent(id)}?${q}`;
+        const tracksRes = await hostFetch(tracksUrl, { cache: 'no-store' });
+        const tracksJson = (await tracksRes.json().catch(() => ({}))) as {
+          success?: boolean;
+          tracks?: Song[];
+          message?: string;
+          error?: string;
+        };
+        if (!tracksRes.ok && !tracksJson.success) {
+          throw new Error(
+            tracksJson.message ||
+              tracksJson.error ||
+              `Could not refresh tracks (${tracksRes.status}).`,
+          );
+        }
+        const songs = Array.isArray(tracksJson.tracks) ? tracksJson.tracks : [];
+        tracksLoaded = songs.length;
+        if (tracksLoaded > 0) {
+          nextListedTracks = Math.max(nextListedTracks, tracksLoaded);
+        }
+
+        const patchPlaylist = (p: Playlist): Playlist => {
+          if (canonicalPlaylistIdForMatch(String(p.id)) !== canon) return p;
+          return {
+            ...p,
+            name: nextName,
+            ...(nextDescription !== undefined ? { description: nextDescription } : {}),
+            tracks: nextListedTracks,
+            tracksLoaded: tracksLoaded > 0 ? tracksLoaded : p.tracksLoaded,
+            hasExplicitTracks: tracksLoaded > 0 ? true : p.hasExplicitTracks,
+          };
+        };
+
+        setPlaylists((prev) => prev.map(patchPlaylist));
+        setSelectedPlaylists((prev) => prev.map(patchPlaylist));
+
+        // Keep round bucket labels / song counts in sync with the refreshed library row.
+        setEventRounds((prev) => {
+          let changed = false;
+          const next = prev.map((round) => {
+            const ids = round.playlistIds || [];
+            const idx = ids.findIndex((pid) => canonicalPlaylistIdForMatch(String(pid)) === canon);
+            if (idx < 0) return round;
+            changed = true;
+            const names = [...(round.playlistNames || [])];
+            names[idx] = nextName;
+            let songCount = 0;
+            for (const pid of ids) {
+              if (canonicalPlaylistIdForMatch(String(pid)) === canon) {
+                songCount += nextListedTracks;
+                continue;
+              }
+              const pl = resolvePlaylistForRoundAssign(String(pid));
+              songCount += Math.max(
+                0,
+                Number(
+                  pl?.tracksLoaded != null && pl.tracksLoaded > 0 ? pl.tracksLoaded : pl?.tracks,
+                ) || 0,
+              );
+            }
+            const updated: EventRound = {
+              ...round,
+              playlistNames: names,
+              songCount,
+            };
+            if (round.savedMixSnapshot?.songs?.length) {
+              const { savedMixSnapshot: _drop, ...rest } = updated;
+              return rest as EventRound;
+            }
+            return updated;
+          });
+          if (!changed) return prev;
+          try {
+            localStorage.setItem(`event-rounds-${roomId}`, JSON.stringify(next));
+          } catch {
+            /* keep memory */
+          }
+          return next;
+        });
+
+        playlistIdsNeedingTrackRefreshRef.current.add(id);
+        playlistIdsNeedingTrackRefreshRef.current.add(canon);
+        invalidateSetlistBuildCache();
+
+        const sourceLabel = yt ? 'YouTube Music' : apple ? 'Apple Music' : 'Spotify';
+        showToast(
+          `Refreshed “${nextName}” from ${sourceLabel}${
+            tracksLoaded > 0 ? ` · ${tracksLoaded} tracks` : ''
+          }. Re-save the round if it was already saved.`,
+          'success',
+        );
+        addLog(`Refreshed playlist ${id} (${nextName}) from ${sourceLabel}`, 'info');
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : 'Could not refresh playlist.';
+        showToast(msg, 'error');
+        addLog(`Playlist refresh failed (${playlistId}): ${msg}`, 'error');
+      } finally {
+        setRefreshingAssignedPlaylistId(null);
+      }
+    },
+    [
+      resolvePlaylistForRoundAssign,
+      showToast,
+      refreshingAssignedPlaylistId,
+      roomId,
+      invalidateSetlistBuildCache,
+      addLog,
+    ],
+  );
+
   /** During live play, only the round currently being played is locked — all other rounds stay fully editable. */
   const roundLockedForLivePlay = useCallback((roundIndex: number) => {
     return gameStateRef.current === 'playing' && roundIndex === currentRoundIndexRef.current;
@@ -11247,17 +11454,21 @@ const HostView: React.FC = () => {
       name: round.name,
       status: round.status,
       songCount: round.songCount ?? 0,
-      playlists: ids.map((id, i) => ({
-        id: String(id),
-        name: stripTitleFlagPrefix(String(names[i] ?? id), titleFlagStripList),
-        trackCount: (() => {
-          const playlist = resolvePlaylistForRoundAssign(String(id));
-          if (!playlist) return undefined;
-          return playlist.tracksLoaded != null && playlist.tracksLoaded > 0
-            ? playlist.tracksLoaded
-            : playlist.tracks;
-        })(),
-      })),
+      playlists: ids.map((id, i) => {
+        const rawId = String(id);
+        const playlist = resolvePlaylistForRoundAssign(rawId);
+        return {
+          id: rawId,
+          name: stripTitleFlagPrefix(String(names[i] ?? id), titleFlagStripList),
+          trackCount: (() => {
+            if (!playlist) return undefined;
+            return playlist.tracksLoaded != null && playlist.tracksLoaded > 0
+              ? playlist.tracksLoaded
+              : playlist.tracks;
+          })(),
+          canRefresh: !isLeftoversPlaylistId(rawId) && !isRequestsPlaylistId(rawId),
+        };
+      }),
     };
   }, [
     eventRounds,
@@ -13454,6 +13665,10 @@ const HostView: React.FC = () => {
         setupSurface={setupSurface}
         hideRoundPicker={setupSurface !== 'full'}
         onPeekPlaylist={handlePeekPlaylist}
+        onRefreshPlaylist={(playlist) => {
+          void refreshRoundAssignedPlaylist(playlist.id);
+        }}
+        refreshingPlaylistId={refreshingAssignedPlaylistId}
       />
     ),
     [
@@ -13496,6 +13711,8 @@ const HostView: React.FC = () => {
       hostRoomHydrating,
       getBingoPoolTrackCountForRound,
       handlePeekPlaylist,
+      refreshRoundAssignedPlaylist,
+      refreshingAssignedPlaylistId,
     ],
   );
 
@@ -16087,6 +16304,10 @@ const HostView: React.FC = () => {
                       onRemovePlaylist={(playlistId) =>
                         removePlaylistFromRoundBucket(selectedRoundForPanel.index, playlistId)
                       }
+                      onRefreshPlaylist={(playlistId) => {
+                        void refreshRoundAssignedPlaylist(playlistId);
+                      }}
+                      refreshingPlaylistId={refreshingAssignedPlaylistId}
                       onDropPlaylist={(playlistId) =>
                         addPlaylistToRoundBucket(selectedRoundForPanel.index, playlistId)
                       }

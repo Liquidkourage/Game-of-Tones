@@ -18403,9 +18403,11 @@ app.get('/api/spotify/playlist-metadata/:playlistId', async (req, res) => {
     }
     // No emergency bypass — playlist notes are non-essential; respect quarantine.
     const playlist = await svc.getPlaylistMetadataBrief(pid);
-    if (playlist && typeof playlist.description === 'string' && playlist.description.trim()) {
+    // Always patch list-cache meta on explicit metadata fetch (title / count / description).
+    if (playlist && playlist.id) {
       await patchHostPlaylistListCacheMeta(orgId, playlist.id, {
-        description: playlist.description,
+        description:
+          typeof playlist.description === 'string' ? playlist.description : undefined,
         name: playlist.name,
         tracks: playlist.tracks,
       });

@@ -14,6 +14,7 @@ import {
   Printer,
   Trash2,
   Music,
+  RefreshCw,
 } from 'lucide-react';
 import {
   bingoColumnLetterForPlaylistName,
@@ -155,6 +156,9 @@ interface RoundPlannerProps<TRound extends RoundPlannerRound = RoundPlannerRound
   hideRoundPicker?: boolean;
   /** Open a host-only track list peek for one assigned playlist. */
   onPeekPlaylist?: (playlist: Playlist) => void;
+  /** Explicit refresh of one assigned playlist (title / description / tracks). */
+  onRefreshPlaylist?: (playlist: Playlist) => void;
+  refreshingPlaylistId?: string | null;
 }
 
 const MAX_ROUND_BUCKETS = 12;
@@ -219,6 +223,8 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
   setupSurface = 'full',
   hideRoundPicker = false,
   onPeekPlaylist,
+  onRefreshPlaylist,
+  refreshingPlaylistId = null,
 }: RoundPlannerProps<TRound>) {
   const [focusedIndex, setFocusedIndex] = useState(0);
   const [dragOverBucket, setDragOverBucket] = useState(false);
@@ -895,6 +901,31 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
                       <span className="round-planner-chip__count" aria-label={`${poolSize} song pool`}>
                         {poolSize}+
                       </span>
+                    ) : null}
+                    {canEditChips &&
+                    onRefreshPlaylist &&
+                    playlistId !== LEFTOVERS_PLAYLIST_ID &&
+                    playlistId !== REQUESTS_PLAYLIST_ID ? (
+                      <button
+                        type="button"
+                        className="round-planner-chip__refresh"
+                        title={`Refresh ${cleanName} from source`}
+                        aria-label={`Refresh ${cleanName}`}
+                        disabled={!!refreshingPlaylistId}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRefreshPlaylist(playlist);
+                        }}
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5${
+                            refreshingPlaylistId === playlistId
+                              ? ' round-planner-chip__refresh-spin'
+                              : ''
+                          }`}
+                          aria-hidden
+                        />
+                      </button>
                     ) : null}
                     {canEditChips ? (
                       <button

@@ -370,6 +370,7 @@
   color: #00ff88;
 }
 
+.host-selected-round__refresh,
 .host-selected-round__remove {
   flex-shrink: 0;
   display: inline-flex;
@@ -381,6 +382,27 @@
   background: rgba(255, 255, 255, 0.05);
   color: rgba(255, 255, 255, 0.7);
   cursor: pointer;
+}
+
+.host-selected-round__refresh:hover {
+  border-color: rgba(0, 255, 136, 0.45);
+  background: rgba(0, 255, 136, 0.12);
+  color: #00ff88;
+}
+
+.host-selected-round__refresh:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+.host-selected-round__refresh-spin {
+  animation: host-selected-round-refresh-spin 0.85s linear infinite;
+}
+
+@keyframes host-selected-round-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .host-selected-round__remove:hover {

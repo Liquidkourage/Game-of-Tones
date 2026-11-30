@@ -1,5 +1,13 @@
 import React, { useState } from 'react';
-import { AlertTriangle, ArrowDownToLine, GripVertical, ListMusic, Play, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  GripVertical,
+  ListMusic,
+  Play,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import { BINGO_COLUMN_LETTERS } from '../../utils/bingoColumnOrder';
 import { ROUND_PLAYLIST_REORDER_MIME } from '../../utils/roundPlaylistOrder';
 import { playlistDisplayParts } from '../../utils/roundPrintLabels';
@@ -9,6 +17,8 @@ export type SelectedRoundPlaylistRow = {
   id: string;
   name: string;
   trackCount?: number;
+  /** False for virtual leftovers/requests rows. */
+  canRefresh?: boolean;
 };
 
 export type HostSelectedRoundPanelProps = {
@@ -18,6 +28,9 @@ export type HostSelectedRoundPanelProps = {
   playlists: SelectedRoundPlaylistRow[];
   canEdit: boolean;
   onRemovePlaylist: (playlistId: string) => void;
+  /** Explicit refresh of title / description / tracks from the music source. */
+  onRefreshPlaylist?: (playlistId: string) => void;
+  refreshingPlaylistId?: string | null;
   /** Reorder playlists within this round (column order left → right). */
   onReorderPlaylists?: (fromIndex: number, toIndex: number) => void;
   /** Drop a dragged library playlist here to assign it to this round. */
@@ -55,6 +68,8 @@ const HostSelectedRoundPanel: React.FC<HostSelectedRoundPanelProps> = ({
   playlists,
   canEdit,
   onRemovePlaylist,
+  onRefreshPlaylist,
+  refreshingPlaylistId = null,
   onReorderPlaylists,
   onDropPlaylist,
   dropTargetActive = false,
@@ -270,6 +285,23 @@ const HostSelectedRoundPanel: React.FC<HostSelectedRoundPanelProps> = ({
                   <span className="host-playlist-pool-size-chip" aria-label={`${poolSize} song pool`}>
                     {poolSize}+
                   </span>
+                ) : null}
+                {canEdit && onRefreshPlaylist && p.canRefresh !== false ? (
+                  <button
+                    type="button"
+                    className="host-selected-round__refresh"
+                    title={`Refresh ${displayName} from source (title, description, tracks)`}
+                    aria-label={`Refresh ${displayName}`}
+                    disabled={!!refreshingPlaylistId}
+                    onClick={() => onRefreshPlaylist(p.id)}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5${
+                        refreshingPlaylistId === p.id ? ' host-selected-round__refresh-spin' : ''
+                      }`}
+                      aria-hidden
+                    />
+                  </button>
                 ) : null}
                 {canEdit ? (
                   <button

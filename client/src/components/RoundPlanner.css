@@ -330,6 +330,40 @@ button.round-planner-chip__name--peek:focus-visible {
   letter-spacing: 0.02em;
 }
 
+.round-planner-chip__refresh {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: rgba(0, 255, 136, 0.12);
+  color: #00ff88;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.round-planner-chip__refresh:hover {
+  background: rgba(0, 255, 136, 0.28);
+}
+
+.round-planner-chip__refresh:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+.round-planner-chip__refresh-spin {
+  animation: round-planner-chip-refresh-spin 0.85s linear infinite;
+}
+
+@keyframes round-planner-chip-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .round-planner-chip__remove {
   flex-shrink: 0;
   width: 22px;
