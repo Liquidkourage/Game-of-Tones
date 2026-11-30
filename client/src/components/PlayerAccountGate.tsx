@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { API_BASE } from '../config';
 import {
   PlayerAccountUser,
@@ -14,6 +14,9 @@ import PlayerAvatarPicker from './PlayerAvatarPicker';
 
 type Mode = 'login' | 'signup' | 'guest';
 export type PlayerUiTheme = 'dark' | 'light';
+
+const AI_DISCLOSURE_COPY =
+  'While Game of Tones was conceived, designed, and steered by creator Jay Borsom, its computer code was written entirely by generative AI development tools, which also performed much of the debugging, testing, and technical implementation under her direction.';
 
 type Props = {
   onGuestContinue: (displayName: string, avatar?: string) => void;
@@ -52,19 +55,38 @@ const PlayerAccountGate: React.FC<Props> = ({
   const [avatarDraft, setAvatarDraft] = useState(() => readGuestAvatar());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => initialError);
+  const [disclosureOpen, setDisclosureOpen] = useState(false);
+  const disclosureBtnRef = useRef<HTMLButtonElement | null>(null);
+  const disclosureCloseRef = useRef<HTMLButtonElement | null>(null);
+  const disclosureTitleId = useId();
   const light = theme === 'light';
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (initialError) setError(initialError);
   }, [initialError]);
 
-  React.useEffect(() => {
+  useEffect(() => {
     const n = initialGuestName.trim();
     if (n) {
       setGuestName((prev) => prev || n);
       setMode((m) => (m === 'login' || m === 'signup' ? 'guest' : m));
     }
   }, [initialGuestName]);
+
+  useEffect(() => {
+    if (!disclosureOpen) return;
+    disclosureCloseRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDisclosureOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [disclosureOpen]);
+
+  const closeDisclosure = () => {
+    setDisclosureOpen(false);
+    window.setTimeout(() => disclosureBtnRef.current?.focus(), 0);
+  };
 
   const submitAccount = async () => {
     setBusy(true);
@@ -143,7 +165,9 @@ const PlayerAccountGate: React.FC<Props> = ({
         padding: 24,
       }}
     >
+      <div className="player-account-gate__stack">
       <div
+        className="player-account-gate__card"
         style={{
           width: 'min(92vw, 440px)',
           background: light ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.07)',
@@ -323,6 +347,53 @@ const PlayerAccountGate: React.FC<Props> = ({
           </>
         )}
       </div>
+
+      <button
+        ref={disclosureBtnRef}
+        type="button"
+        className="player-account-gate__disclosure-btn"
+        aria-haspopup="dialog"
+        aria-expanded={disclosureOpen}
+        aria-controls="player-ai-disclosure-modal"
+        onClick={() => setDisclosureOpen(true)}
+      >
+        Disclosures & Credits
+      </button>
+      </div>
+
+      {disclosureOpen ? (
+        <div
+          id="player-ai-disclosure-modal"
+          className="player-account-gate__disclosure-modal"
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeDisclosure();
+          }}
+        >
+          <div
+            className="player-account-gate__disclosure-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={disclosureTitleId}
+          >
+            <div className="player-account-gate__disclosure-header">
+              <h4 id={disclosureTitleId}>Disclosures & Credits</h4>
+              <button
+                ref={disclosureCloseRef}
+                type="button"
+                className="player-account-gate__disclosure-close"
+                aria-label="Close"
+                onClick={closeDisclosure}
+              >
+                ×
+              </button>
+            </div>
+            <div className="player-account-gate__disclosure-body">
+              <p>{AI_DISCLOSURE_COPY}</p>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 };
