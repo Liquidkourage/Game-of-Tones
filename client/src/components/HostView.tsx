@@ -3222,16 +3222,27 @@ const HostView: React.FC = () => {
           return Array.from(byId.values());
         });
         if (forceRefresh) {
-          // Explicit library refresh: always re-pull tracks for assigned mix playlists.
-          for (const pl of allPlaylists) {
-            if (mixPlaylistSelectionRef.current.some(
-              (m) =>
-                canonicalPlaylistIdForMatch(String(m.id)) ===
-                canonicalPlaylistIdForMatch(String(pl.id)),
-            )) {
-              fullyLoadedPlaylistIdsRef.current.delete(pl.id);
-              playlistIdsNeedingTrackRefreshRef.current.add(pl.id);
+          // Explicit library refresh: re-pull tracks for every playlist assigned to any
+          // prep round (not only the current mix selection — Round 1 can sit assigned
+          // while selection points elsewhere).
+          const assignedCanon = new Set<string>();
+          for (const round of eventRoundsRef.current) {
+            for (const pid of round.playlistIds || []) {
+              const c = canonicalPlaylistIdForMatch(String(pid));
+              if (c) assignedCanon.add(c);
             }
+          }
+          for (const m of mixPlaylistSelectionRef.current) {
+            const c = canonicalPlaylistIdForMatch(String(m.id));
+            if (c) assignedCanon.add(c);
+          }
+          for (const pl of allPlaylists) {
+            const canon = canonicalPlaylistIdForMatch(String(pl.id));
+            if (!assignedCanon.has(canon)) continue;
+            fullyLoadedPlaylistIdsRef.current.delete(pl.id);
+            fullyLoadedPlaylistIdsRef.current.delete(canon);
+            playlistIdsNeedingTrackRefreshRef.current.add(pl.id);
+            playlistIdsNeedingTrackRefreshRef.current.add(canon);
           }
         }
         // Fresh library fetch: load Official packs shortly after (another GET /me/playlists on catalog token).
@@ -11156,12 +11167,27 @@ const HostView: React.FC = () => {
           tracks?: Song[];
           message?: string;
           error?: string;
+          fromTracksCache?: boolean;
+          stale?: boolean;
+          upstreamUnavailable?: boolean;
+          cacheMessage?: string;
+          loadStats?: PlaylistLoadStats;
         };
         if (!tracksRes.ok && !tracksJson.success) {
           throw new Error(
             tracksJson.message ||
               tracksJson.error ||
               `Could not refresh tracks (${tracksRes.status}).`,
+          );
+        }
+        if (
+          tracksJson.fromTracksCache ||
+          tracksJson.stale ||
+          tracksJson.upstreamUnavailable
+        ) {
+          throw new Error(
+            tracksJson.cacheMessage ||
+              'Spotify did not return a live track list (Tempo still had an older cached copy). Wait a moment and refresh this playlist again.',
           );
         }
         const songs = Array.isArray(tracksJson.tracks) ? tracksJson.tracks : [];
@@ -11184,6 +11210,27 @@ const HostView: React.FC = () => {
 
         setPlaylists((prev) => prev.map(patchPlaylist));
         setSelectedPlaylists((prev) => prev.map(patchPlaylist));
+        if (!yt && !apple && !catalog && tracksJson.loadStats) {
+          applyPlaylistLoadStats(id, tracksJson.loadStats);
+        }
+        // Put the live tracks into the prep mix immediately (Save/finalize must not keep the old 14).
+        setSongList((prev) => {
+          const others = (Array.isArray(prev) ? prev : []).filter(
+            (s) => canonicalPlaylistIdForMatch(String(s.sourcePlaylistId || '')) !== canon,
+          );
+          const tagged = songs.map((t) => ({
+            ...t,
+            sourcePlaylistId:
+              t.sourcePlaylistId != null && String(t.sourcePlaylistId).trim() !== ''
+                ? t.sourcePlaylistId
+                : canon,
+            sourcePlaylistName:
+              typeof t.sourcePlaylistName === 'string' && t.sourcePlaylistName.trim() !== ''
+                ? t.sourcePlaylistName
+                : nextName,
+          }));
+          return [...others, ...tagged];
+        });
 
         // Keep round bucket labels / song counts in sync with the refreshed library row.
         setEventRounds((prev) => {
@@ -11260,6 +11307,7 @@ const HostView: React.FC = () => {
       roomId,
       invalidateSetlistBuildCache,
       clearPrepMixPlaybackState,
+      applyPlaylistLoadStats,
       addLog,
     ],
   );
@@ -14175,6 +14223,10 @@ const HostView: React.FC = () => {
                           title="Refresh from Spotify (uses API quota)"
                           onClick={() => {
                             invalidateSetlistBuildCache();
+                            // Drop stale finalized pool before library sync — same playlist
+                            // ids must not keep a pre-edit 14-track finalize.
+                            clearPrepMixPlaybackState();
+                            setSongList([]);
                             void loadPlaylists({ forceRefresh: true }).then(() => {
                               void generateSongListRef.current({ force: true, reason: 'selection' });
                             });

@@ -2579,6 +2579,23 @@ async function loadHostPlaylistTracksCache(organizationId, playlistId) {
   }
 }
 
+/** Drop one playlist’s track cache — used by explicit host refresh so stale rows cannot mask new Spotify tracks. */
+async function deleteHostPlaylistTracksCache(organizationId, playlistId) {
+  if (!db) return false;
+  const pid = String(playlistId || '').trim();
+  if (!pid) return false;
+  try {
+    await db.query(
+      'DELETE FROM host_spotify_playlist_tracks_cache WHERE organization_id = $1 AND playlist_id = $2',
+      [organizationId, pid],
+    );
+    return true;
+  } catch (e) {
+    console.error('deleteHostPlaylistTracksCache:', e?.message || e);
+    return false;
+  }
+}
+
 /** Site creator / admin emails from TEMPO_ADMIN_EMAILS (same list as /api/admin/*). */
 function getTempoAdminEmailSet() {
   return new Set(
@@ -3042,7 +3059,12 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
 
   const force = forceRefresh === true;
   let dbRow = null;
-  if (orgId && !force) {
+  if (orgId && force) {
+    // Explicit host refresh: drop Tempo’s stored track list so we cannot silently
+    // re-serve a pre-edit snapshot (e.g. 14 tracks after the host added 10 in Spotify).
+    svc.invalidatePlaylistTracksCache(playlistId);
+    await deleteHostPlaylistTracksCache(orgId, playlistId);
+  } else if (orgId && !force) {
     dbRow = await loadHostPlaylistTracksCache(orgId, playlistId);
     if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       svc.seedPlaylistTracksCache(playlistId, {
@@ -3053,6 +3075,19 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
   }
 
   if (svc.isQuarantined() || (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked())) {
+    if (force) {
+      // Host asked for a live refresh — do not pretend the old cache is the new list.
+      if (svc.isQuarantined()) {
+        const err = new Error('Spotify API quarantined (getPlaylistTracks)');
+        err.statusCode = 429;
+        err.headers = { 'retry-after': String(Math.max(1, svc.getQuarantineRemainingSec())) };
+        throw err;
+      }
+      const err = new Error('Spotify playlist tracks locked during live show');
+      err.statusCode = 503;
+      err.code = 'live_show_api_locked';
+      throw err;
+    }
     if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       if (spotifyPipelineLog.isEnabled()) {
         spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
@@ -3085,8 +3120,12 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
   }
 
   // Recent Spotify 5xx for this org+playlist: don't hammer upstream — serve DB cache or friendly 503.
+  // Explicit force refresh must not return a pre-edit cache as if it were live Spotify.
   const cooldownRemainingSec = playlistTracks5xxCooldownRemainingSec(orgId, playlistId);
   if (cooldownRemainingSec > 0) {
+    if (force) {
+      throw makeSpotifyUpstreamUnavailableError(cooldownRemainingSec);
+    }
     const cooldownRow =
       dbRow || (orgId ? await loadHostPlaylistTracksCache(orgId, playlistId) : null);
     if (cooldownRow && Array.isArray(cooldownRow.tracks) && cooldownRow.tracks.length > 0) {
@@ -3121,11 +3160,23 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
       });
       return { tracks, loadStats, fromTracksCache: false };
     }
-    // Spotify returned empty — private/unreadable to this token, or truly empty. Try org snapshots.
-    const orgFallback = await tryOrgSharedTrackFallbacks('spotify_empty_tracks');
-    if (orgFallback) return orgFallback;
+    // Spotify returned empty — private/unreadable to this token, or truly empty.
+    // On force refresh, do not substitute an old org/teammate snapshot (masks playlist edits).
+    if (!force) {
+      const orgFallback = await tryOrgSharedTrackFallbacks('spotify_empty_tracks');
+      if (orgFallback) return orgFallback;
+    }
     return { tracks: Array.isArray(tracks) ? tracks : [], loadStats, fromTracksCache: false };
   } catch (error) {
+    if (force) {
+      // Host explicitly asked for live tracks — never swap in a stale Tempo DB list.
+      if (svc.isRateLimitError(error)) throw error;
+      if (isSpotifyTransient5xx(error)) {
+        markPlaylistTracks5xxCooldown(orgId, playlistId);
+        throw makeSpotifyUpstreamUnavailableError(Math.ceil(SPOTIFY_TRACKS_5XX_COOLDOWN_MS / 1000));
+      }
+      throw error;
+    }
     if (svc.isRateLimitError(error) && dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       if (spotifyPipelineLog.isEnabled()) {
         spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
@@ -3148,7 +3199,6 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
     if (isSpotifyTransient5xx(error)) {
       // Transient upstream outage: short per-org+playlist cooldown; never an auth problem, never clears tokens.
       markPlaylistTracks5xxCooldown(orgId, playlistId);
-      // forceRefresh skipped the DB read above — try it now before failing.
       const fallbackRow =
         dbRow || (orgId ? await loadHostPlaylistTracksCache(orgId, playlistId) : null);
       if (fallbackRow && Array.isArray(fallbackRow.tracks) && fallbackRow.tracks.length > 0) {

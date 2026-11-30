@@ -1536,6 +1536,13 @@ class SpotifyService {
   }
 
   /** Hydrate in-memory cache from DB (host reconnect) before snapshot/items calls. */
+  /** Drop in-memory playlist track cache (explicit host refresh). */
+  invalidatePlaylistTracksCache(playlistId) {
+    const cacheKey = String(playlistId || '').trim();
+    if (!cacheKey) return;
+    this._playlistTracksCache.delete(cacheKey);
+  }
+
   seedPlaylistTracksCache(playlistId, { tracks, snapshotId, loadStats }) {
     const cacheKey = String(playlistId);
     if (!Array.isArray(tracks) || tracks.length === 0) return;
