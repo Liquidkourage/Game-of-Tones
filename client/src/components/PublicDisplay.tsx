@@ -28,6 +28,11 @@ import {
 import { playlistDisplayParts } from '../utils/roundPrintLabels';
 import { pdGlass } from '../publicDisplayGlassTheme';
 import './PublicDisplayGlassTheme.css';
+import PublicDisplayCanonShell from './PublicDisplayCanonShell';
+import {
+  PUBLIC_DISPLAY_DESIGN_HEIGHT,
+  PUBLIC_DISPLAY_DESIGN_WIDTH,
+} from './publicDisplayCanon';
 import {
   computeBingoCellTextScale,
   fitCallCardTextBest,
@@ -475,36 +480,36 @@ function PublicDisplayTempoBallRow({
 }) {
   const ballWH =
     variant === 'splash'
-      ? 'clamp(72px, min(18vmin, 14vh), 220px)'
+      ? 'clamp(72px, min(18cqmin, 14cqh), 220px)'
       : variant === 'rulesWall'
-        ? 'clamp(62px, min(16.5vmin, 13vh), 210px)'
+        ? 'clamp(62px, min(16.5cqmin, 13cqh), 210px)'
         : variant === 'sidebar'
-          ? 'clamp(30px, 3.4vw, 60px)'
-          : 'clamp(56px, min(15vmin, 12vh), 180px)';
+          ? 'clamp(30px, 3.4cqw, 60px)'
+          : 'clamp(56px, min(15cqmin, 12cqh), 180px)';
   const letterSize =
     variant === 'splash'
-      ? 'clamp(2rem, min(8vmin, 6vh), 5.25rem)'
+      ? 'clamp(2rem, min(8cqmin, 6cqh), 5.25rem)'
       : variant === 'rulesWall'
-        ? 'clamp(1.72rem, min(7.2vmin, 5.6vh), 4.35rem)'
+        ? 'clamp(1.72rem, min(7.2cqmin, 5.6cqh), 4.35rem)'
         : variant === 'sidebar'
-          ? 'clamp(0.85rem, 1.35vw, 1.55rem)'
-          : 'clamp(1.55rem, min(6.5vmin, 5.2vh), 3.85rem)';
+          ? 'clamp(0.85rem, 1.35cqw, 1.55rem)'
+          : 'clamp(1.55rem, min(6.5cqmin, 5.2cqh), 3.85rem)';
   const rowGap =
     variant === 'splash'
-      ? 'clamp(8px, 2vmin, 28px)'
+      ? 'clamp(8px, 2cqmin, 28px)'
       : variant === 'rulesWall'
-        ? 'clamp(7px, 1.75vmin, 22px)'
+        ? 'clamp(7px, 1.75cqmin, 22px)'
         : variant === 'sidebar'
-          ? 'clamp(4px, 0.6vw, 10px)'
-          : 'clamp(5px, 1.5vmin, 18px)';
+          ? 'clamp(4px, 0.6cqw, 10px)'
+          : 'clamp(5px, 1.5cqmin, 18px)';
   const rowMarginTop =
     variant === 'splash'
-      ? 'clamp(4px, 1vmin, 12px)'
+      ? 'clamp(4px, 1cqmin, 12px)'
       : variant === 'rulesWall'
-        ? 'clamp(2px, 0.55vmin, 10px)'
+        ? 'clamp(2px, 0.55cqmin, 10px)'
         : variant === 'sidebar'
           ? '0px'
-          : 'clamp(0px, 0.35vmin, 6px)';
+          : 'clamp(0px, 0.35cqmin, 6px)';
   const shadowBottom = variant === 'splash' ? -28 : variant === 'rulesWall' ? -24 : variant === 'sidebar' ? -10 : -22;
   const shadowSide = variant === 'splash' ? 28 : variant === 'rulesWall' ? 24 : variant === 'sidebar' ? 10 : 22;
   const shadowH = variant === 'splash' ? 28 : variant === 'rulesWall' ? 24 : variant === 'sidebar' ? 10 : 22;
@@ -767,8 +772,8 @@ function PublicDisplayVenueBrandingHero({
           style={
             rulesWall
               ? {
-                  maxHeight: 'clamp(168px, min(36vmin, 32svh), 520px)',
-                  maxWidth: 'min(96vw, 1200px)',
+                  maxHeight: 'clamp(168px, min(36cqmin, 32cqh), 520px)',
+                  maxWidth: 'min(96cqw, 1200px)',
                   width: 'auto',
                 }
               : undefined
@@ -789,14 +794,14 @@ function PublicDisplayVenueBrandingHero({
           width: '100%',
           textAlign: 'center',
           marginBottom,
-          padding: 'clamp(8px, 1.5vmin, 14px)',
+          padding: 'clamp(8px, 1.5cqmin, 14px)',
           ...(fillSlot ? { flex: 1, minHeight: 0 } : {}),
         }}
       >
         {branding.eventTitle ? (
           <div
             style={{
-              fontSize: 'clamp(1rem, min(3vmin, 2.5vh), 1.65rem)',
+              fontSize: 'clamp(1rem, min(3cqmin, 2.5cqh), 1.65rem)',
               fontWeight: 800,
               color: 'rgba(245,250,255,0.98)',
               lineHeight: 1.2,
@@ -808,7 +813,7 @@ function PublicDisplayVenueBrandingHero({
         {branding.sponsorLine ? (
           <div
             style={{
-              fontSize: 'clamp(0.85rem, min(2.4vmin, 2vh), 1.2rem)',
+              fontSize: 'clamp(0.85rem, min(2.4cqmin, 2cqh), 1.2rem)',
               fontWeight: 600,
               color: 'rgba(200,215,225,0.9)',
               marginTop: 6,
@@ -830,13 +835,13 @@ function PublicDisplayVenueBrandingHero({
         alignItems: 'center',
         justifyContent: fillSlot ? 'center' : undefined,
         gap: rulesWall
-          ? 'clamp(5px, 1vmin, 12px)'
+          ? 'clamp(5px, 1cqmin, 12px)'
           : compact
-            ? 'clamp(6px, 1.2vmin, 14px)'
-            : 'clamp(8px, 1.8vmin, 18px)',
+            ? 'clamp(6px, 1.2cqmin, 14px)'
+            : 'clamp(8px, 1.8cqmin, 18px)',
         marginBottom,
         width: '100%',
-        maxWidth: compact ? 'min(98vw, 1000px)' : 'min(98vw, 1200px)',
+        maxWidth: compact ? 'min(98cqw, 1000px)' : 'min(98cqw, 1200px)',
         marginLeft: 'auto',
         marginRight: 'auto',
         ...(fillSlot ? { flex: 1, minHeight: 0 } : {}),
@@ -852,13 +857,13 @@ function PublicDisplayVenueBrandingHero({
           style={
             compact
               ? {
-                  maxHeight: 'clamp(80px, min(16vmin, 14vh), 180px)',
-                  maxWidth: 'min(88vw, 420px)',
+                  maxHeight: 'clamp(80px, min(16cqmin, 14cqh), 180px)',
+                  maxWidth: 'min(88cqw, 420px)',
                 }
               : rulesWall
                 ? {
-                    maxHeight: 'clamp(168px, min(36vmin, 32svh), 520px)',
-                    maxWidth: 'min(96vw, 1200px)',
+                    maxHeight: 'clamp(168px, min(36cqmin, 32cqh), 520px)',
+                    maxWidth: 'min(96cqw, 1200px)',
                     width: 'auto',
                   }
                 : undefined
@@ -869,10 +874,10 @@ function PublicDisplayVenueBrandingHero({
         <div
           style={{
             fontSize: rulesWall
-              ? 'clamp(1.15rem, min(3.5vmin, 2.95vh), 2rem)'
+              ? 'clamp(1.15rem, min(3.5cqmin, 2.95cqh), 2rem)'
               : compact
-                ? 'clamp(1.08rem, min(3.2vmin, 2.65vh), 1.85rem)'
-                : 'clamp(1.35rem, min(4vmin, 3.2vh), 2.5rem)',
+                ? 'clamp(1.08rem, min(3.2cqmin, 2.65cqh), 1.85rem)'
+                : 'clamp(1.35rem, min(4cqmin, 3.2cqh), 2.5rem)',
             fontWeight: 800,
             color: 'rgba(245,250,255,0.98)',
             textAlign: 'center',
@@ -887,10 +892,10 @@ function PublicDisplayVenueBrandingHero({
         <div
           style={{
             fontSize: rulesWall
-              ? 'clamp(1rem, min(2.75vmin, 2.35vh), 1.45rem)'
+              ? 'clamp(1rem, min(2.75cqmin, 2.35cqh), 1.45rem)'
               : compact
-                ? 'clamp(0.95rem, min(2.65vmin, 2.15vh), 1.35rem)'
-                : 'clamp(1.05rem, min(2.8vmin, 2.3vh), 1.6rem)',
+                ? 'clamp(0.95rem, min(2.65cqmin, 2.15cqh), 1.35rem)'
+                : 'clamp(1.05rem, min(2.8cqmin, 2.3cqh), 1.6rem)',
             fontWeight: 600,
             color: 'rgba(200,215,225,0.9)',
             textAlign: 'center',
@@ -1256,6 +1261,13 @@ const PublicDisplay: React.FC = () => {
   const showNowPlaying = (searchParams.get('np') === '1') || (searchParams.get('nowPlaying') === '1');
   const debugMode = (searchParams.get('debug') === '1') || (searchParams.get('dbg') === '1');
   const displayRef = useRef<HTMLDivElement | null>(null);
+  /** Portal host = 1920×1080 stage (not document.body) so overlays stay on the canon canvas. */
+  const [overlayRoot, setOverlayRoot] = useState<HTMLElement | null>(null);
+  const bindDisplayNode = useCallback((node: HTMLDivElement | null) => {
+    displayRef.current = node;
+    const stage = node?.closest('.public-display-stage') as HTMLElement | null;
+    setOverlayRoot(stage);
+  }, []);
   const [headerToastTopPx, setHeaderToastTopPx] = useState<number>(78);
 
   /**
@@ -4992,7 +5004,7 @@ const PublicDisplay: React.FC = () => {
                     className="call-playlist-name"
                     style={{
                       color: '#00ff88',
-                      fontSize: 'clamp(1.35rem, 2.75vmin, 2.15rem)',
+                      fontSize: 'clamp(1.35rem, 2.75cqmin, 2.15rem)',
                       fontWeight: 700,
                       lineHeight: 1,
                       letterSpacing: '0.06em',
@@ -5085,7 +5097,7 @@ const PublicDisplay: React.FC = () => {
                       className="call-col-letter"
                       style={{
                         color: '#00ff88',
-                        fontSize: 'clamp(1.35rem, 2.75vmin, 2.15rem)',
+                        fontSize: 'clamp(1.35rem, 2.75cqmin, 2.15rem)',
                         lineHeight: 1,
                         textShadow: '0 0 14px rgba(0,255,136,0.45), 0 2px 4px rgba(0,0,0,0.8)',
                       }}
@@ -5556,22 +5568,25 @@ const PublicDisplay: React.FC = () => {
   // If no room code is present, render a landing form to connect
   if (!roomId) {
     return (
+      <PublicDisplayCanonShell>
       <div
         className="public-display-connect"
         style={{
-          position: 'fixed',
-          inset: 0,
+          position: 'relative',
+          width: '100%',
+          height: '100%',
           background: pdGlass.pageBgConnect,
           color: pdGlass.snow,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
           padding: 24,
+          boxSizing: 'border-box',
         }}
       >
         <div
           style={{
-            width: 'min(92vw, 680px)',
+            width: 'min(92cqw, 680px)',
             background: pdGlass.glassPanel,
             border: `1px solid ${pdGlass.borderViolet}`,
             borderRadius: 20,
@@ -5581,7 +5596,7 @@ const PublicDisplay: React.FC = () => {
             backdropFilter: 'blur(22px)',
           }}
         >
-          <div style={{ fontWeight: 1000, fontSize: 'clamp(2.2rem, 6vw, 3.2rem)', marginBottom: 8, letterSpacing: '0.04em' }}>TEMPO – Public Display</div>
+          <div style={{ fontWeight: 1000, fontSize: 'clamp(2.2rem, 6cqw, 3.2rem)', marginBottom: 8, letterSpacing: '0.04em' }}>TEMPO – Public Display</div>
           <div style={{ opacity: 0.9, marginBottom: 14 }}>Enter a room code to connect the display</div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
             <input
@@ -5596,7 +5611,7 @@ const PublicDisplay: React.FC = () => {
                 }
               }}
               style={{
-                width: 'min(72vw, 360px)',
+                width: 'min(72cqw, 360px)',
                 padding: '12px 14px',
                 borderRadius: 10,
                 background: 'rgba(0,0,0,0.35)',
@@ -5617,12 +5632,14 @@ const PublicDisplay: React.FC = () => {
           </div>
         </div>
       </div>
+      </PublicDisplayCanonShell>
     );
   }
 
   return (
+    <PublicDisplayCanonShell>
     <div
-      ref={displayRef}
+      ref={bindDisplayNode}
       className={`public-display public-display--glass${venueBranding ? ' public-display--venue' : ''}`}
       style={
         {
@@ -5651,7 +5668,7 @@ const PublicDisplay: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: 'clamp(8px, 1.2vmin, 20px)',
+              padding: 'clamp(8px, 1.2cqmin, 20px)',
             }}
           >
             <motion.div
@@ -5661,46 +5678,46 @@ const PublicDisplay: React.FC = () => {
               transition={{ type: 'spring', damping: 22, stiffness: 280 }}
               onClick={(e) => e.stopPropagation()}
               style={{
-                width: 'min(99vw, calc(100vw - 16px))',
-                maxWidth: 'min(99vw, 2400px)',
-                maxHeight: 'min(98vh, calc(100vh - 16px))',
-                height: 'min(98vh, calc(100vh - 16px))',
+                width: 'min(99cqw, calc(100cqw - 16px))',
+                maxWidth: 'min(99cqw, 2400px)',
+                maxHeight: 'min(98cqh, calc(100cqh - 16px))',
+                height: 'min(98cqh, calc(100cqh - 16px))',
                 overflow: 'hidden',
                 display: 'flex',
                 flexDirection: 'row',
                 alignItems: 'stretch',
                 justifyContent: 'center',
-                gap: 'clamp(8px, 1.5vmin, 20px)',
+                gap: 'clamp(8px, 1.5cqmin, 20px)',
                 background: pdGlass.glassPanelStrong,
-                border: `max(3px, 0.35vmin) solid ${pdGlass.borderMintStrong}`,
-                borderRadius: 'clamp(16px, 2vmin, 28px)',
+                border: `max(3px, 0.35cqmin) solid ${pdGlass.borderMintStrong}`,
+                borderRadius: 'clamp(16px, 2cqmin, 28px)',
                 boxShadow: `${pdGlass.glowMint}, 0 32px 80px rgba(0,0,0,0.65)`,
-                padding: 'clamp(10px, 1.8vmin, 20px) clamp(10px, 1.5vmin, 18px)',
+                padding: 'clamp(10px, 1.8cqmin, 20px) clamp(10px, 1.5cqmin, 18px)',
                 boxSizing: 'border-box',
               }}
             >
-              {/* Left: winner header — wide column, large type; card sizing unchanged (center flex + min(100%, 92vh)) */}
+              {/* Left: winner header — wide column, large type; card sizing unchanged (center flex + min(100%, 92cqh)) */}
               <div
                 id="winner-card-title"
                 style={{
                   flex: '0 0 auto',
-                  width: 'clamp(168px, 24vw, 400px)',
+                  width: 'clamp(168px, 24cqw, 400px)',
                   minWidth: 0,
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
                   textAlign: 'center',
-                  gap: 'clamp(14px, 2.5vmin, 28px)',
-                  padding: 'clamp(12px, 2vmin, 28px) clamp(10px, 1.5vmin, 20px)',
+                  gap: 'clamp(14px, 2.5cqmin, 28px)',
+                  padding: 'clamp(12px, 2cqmin, 28px) clamp(10px, 1.5cqmin, 20px)',
                   borderRight: '1px solid rgba(255,255,255,0.12)',
                   background: 'linear-gradient(180deg, rgba(0,0,0,0.2) 0%, rgba(0,40,32,0.12) 100%)',
-                  borderRadius: 'clamp(10px, 1.2vmin, 16px)',
+                  borderRadius: 'clamp(10px, 1.2cqmin, 16px)',
                 }}
               >
                 <div
                   style={{
-                    fontSize: 'clamp(1rem, 2.4vmin, 1.75rem)',
+                    fontSize: 'clamp(1rem, 2.4cqmin, 1.75rem)',
                     letterSpacing: '0.22em',
                     textTransform: 'uppercase',
                     opacity: 0.92,
@@ -5711,22 +5728,22 @@ const PublicDisplay: React.FC = () => {
                 </div>
                 <div
                   style={{
-                    fontSize: 'clamp(1.75rem, 5.5vmin, 4.25rem)',
+                    fontSize: 'clamp(1.75rem, 5.5cqmin, 4.25rem)',
                     fontWeight: 900,
                     color: '#eafff8',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    gap: 'clamp(10px, 2vmin, 22px)',
+                    gap: 'clamp(10px, 2cqmin, 22px)',
                     lineHeight: 1.08,
                     textShadow: '0 4px 28px rgba(0,0,0,0.5)',
                   }}
                 >
                   <Trophy
                     style={{
-                      width: 'clamp(52px, 12vmin, 128px)',
-                      height: 'clamp(52px, 12vmin, 128px)',
+                      width: 'clamp(52px, 12cqmin, 128px)',
+                      height: 'clamp(52px, 12cqmin, 128px)',
                       flexShrink: 0,
                       filter: 'drop-shadow(0 0 24px rgba(0,255,170,0.65))',
                     }}
@@ -5739,7 +5756,7 @@ const PublicDisplay: React.FC = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      gap: 'clamp(10px, 2vmin, 18px)',
+                      gap: 'clamp(10px, 2cqmin, 18px)',
                     }}
                   >
                     <PlayerAvatar
@@ -5753,7 +5770,7 @@ const PublicDisplay: React.FC = () => {
                 {winnerCardModal.prize ? (
                   <div
                     style={{
-                      fontSize: 'clamp(1.1rem, 3vmin, 2.2rem)',
+                      fontSize: 'clamp(1.1rem, 3cqmin, 2.2rem)',
                       fontWeight: 800,
                       color: '#f5d061',
                       lineHeight: 1.2,
@@ -5766,7 +5783,7 @@ const PublicDisplay: React.FC = () => {
                 ) : null}
                 <div
                   style={{
-                    fontSize: 'clamp(1.05rem, 2.8vmin, 2.1rem)',
+                    fontSize: 'clamp(1.05rem, 2.8cqmin, 2.1rem)',
                     opacity: 0.9,
                     fontWeight: 800,
                     lineHeight: 1.2,
@@ -5796,11 +5813,11 @@ const PublicDisplay: React.FC = () => {
                   /*
                     As large as possible: limited by column width and viewport height.
                   */
-                  width: 'min(100%, 92vh)',
+                  width: 'min(100%, 92cqh)',
                   maxWidth: '100%',
                   aspectRatio: '1 / 1',
                   height: 'auto',
-                  maxHeight: 'min(92vh, 100%)',
+                  maxHeight: 'min(92cqh, 100%)',
                   margin: 0,
                   flexShrink: 0,
                   minHeight: 0,
@@ -5836,7 +5853,7 @@ const PublicDisplay: React.FC = () => {
                       key={pos}
                       style={{
                         borderRadius: 0,
-                        padding: 'clamp(2px, 0.35vmin, 6px)',
+                        padding: 'clamp(2px, 0.35cqmin, 6px)',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
@@ -5846,8 +5863,8 @@ const PublicDisplay: React.FC = () => {
                         background: sq?.marked ? 'rgba(0,255,136,0.14)' : 'rgba(255,255,255,0.05)',
                         border: 'none',
                         boxShadow: isPattern
-                          ? 'inset 0 0 0 max(3px, 0.45vmin) rgba(0,255,220,0.98), 0 0 40px rgba(0,255,180,0.45), inset 0 0 20px rgba(0,255,200,0.08)'
-                          : 'inset 0 0 0 max(1px, 0.2vmin) rgba(255,255,255,0.18)',
+                          ? 'inset 0 0 0 max(3px, 0.45cqmin) rgba(0,255,220,0.98), 0 0 40px rgba(0,255,180,0.45), inset 0 0 20px rgba(0,255,200,0.08)'
+                          : 'inset 0 0 0 max(1px, 0.2cqmin) rgba(255,255,255,0.18)',
                         minHeight: 0,
                         minWidth: 0,
                       }}
@@ -5857,7 +5874,7 @@ const PublicDisplay: React.FC = () => {
                         style={{
                           fontSize:
                             cellTextScale === 1
-                              ? 'clamp(0.85rem, 2.65vmin, 2.2rem)'
+                              ? 'clamp(0.85rem, 2.65cqmin, 2.2rem)'
                               : `clamp(${0.85 * cellTextScale}rem, ${2.65 * cellTextScale}vmin, ${2.2 * cellTextScale}rem)`,
                           fontWeight: 900,
                           lineHeight: titleLineH,
@@ -5875,7 +5892,7 @@ const PublicDisplay: React.FC = () => {
                         {sq?.isFreeSpace ? (
                           <span
                             style={{
-                              fontSize: 'clamp(1.15rem, 3.8vmin, 3rem)',
+                              fontSize: 'clamp(1.15rem, 3.8cqmin, 3rem)',
                               letterSpacing: '0.08em',
                             }}
                           >
@@ -5891,10 +5908,10 @@ const PublicDisplay: React.FC = () => {
                           style={{
                             fontSize:
                               cellTextScale === 1
-                                ? 'clamp(0.72rem, 2.05vmin, 1.75rem)'
+                                ? 'clamp(0.72rem, 2.05cqmin, 1.75rem)'
                                 : `clamp(${0.72 * cellTextScale}rem, ${2.05 * cellTextScale}vmin, ${1.75 * cellTextScale}rem)`,
                             opacity: 0.92,
-                            marginTop: 'clamp(2px, 0.35vmin, 5px)',
+                            marginTop: 'clamp(2px, 0.35cqmin, 5px)',
                             lineHeight: artistLineH,
                             fontWeight: 700,
                             display: 'block',
@@ -5933,19 +5950,19 @@ const PublicDisplay: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: 'clamp(16px, 3vmin, 48px)',
+            padding: 'clamp(16px, 3cqmin, 48px)',
           }}
         >
           <div
             style={{
-              width: 'min(96vw, 1400px)',
-              maxHeight: 'min(94vh, 1000px)',
+              width: 'min(96cqw, 1400px)',
+              maxHeight: 'min(94cqh, 1000px)',
               display: 'grid',
               gridTemplateColumns:
                 sponsorScreen.qrUrl.trim()
                   ? 'minmax(0, 1.6fr) minmax(140px, 0.55fr)'
                   : '1fr',
-              gap: 'clamp(16px, 2.5vmin, 36px)',
+              gap: 'clamp(16px, 2.5cqmin, 36px)',
               alignItems: 'center',
             }}
           >
@@ -5953,7 +5970,7 @@ const PublicDisplay: React.FC = () => {
               style={{
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 'clamp(12px, 2vmin, 24px)',
+                gap: 'clamp(12px, 2cqmin, 24px)',
                 minWidth: 0,
                 alignItems: 'center',
               }}
@@ -5969,9 +5986,9 @@ const PublicDisplay: React.FC = () => {
                     playsInline
                     style={{
                       width: '100%',
-                      maxHeight: sponsorScreen.text ? 'min(68vh, 720px)' : 'min(82vh, 860px)',
+                      maxHeight: sponsorScreen.text ? 'min(68cqh, 720px)' : 'min(82cqh, 860px)',
                       objectFit: 'contain',
-                      borderRadius: 'clamp(12px, 1.5vmin, 20px)',
+                      borderRadius: 'clamp(12px, 1.5cqmin, 20px)',
                       background: '#000',
                     }}
                   />
@@ -5981,9 +5998,9 @@ const PublicDisplay: React.FC = () => {
                     alt=""
                     style={{
                       width: '100%',
-                      maxHeight: sponsorScreen.text ? 'min(68vh, 720px)' : 'min(82vh, 860px)',
+                      maxHeight: sponsorScreen.text ? 'min(68cqh, 720px)' : 'min(82cqh, 860px)',
                       objectFit: 'contain',
-                      borderRadius: 'clamp(12px, 1.5vmin, 20px)',
+                      borderRadius: 'clamp(12px, 1.5cqmin, 20px)',
                       background: '#000',
                     }}
                   />
@@ -5992,7 +6009,7 @@ const PublicDisplay: React.FC = () => {
               {sponsorScreen.text ? (
                 <div
                   style={{
-                    fontSize: 'clamp(1.35rem, 3.6vmin, 2.75rem)',
+                    fontSize: 'clamp(1.35rem, 3.6cqmin, 2.75rem)',
                     fontWeight: 800,
                     textAlign: 'center',
                     color: '#eafff8',
@@ -6011,7 +6028,7 @@ const PublicDisplay: React.FC = () => {
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
-                  gap: 'clamp(10px, 1.5vmin, 16px)',
+                  gap: 'clamp(10px, 1.5cqmin, 16px)',
                   justifySelf: 'center',
                 }}
               >
@@ -6020,8 +6037,8 @@ const PublicDisplay: React.FC = () => {
                   alt="Sponsor QR code"
                   onError={(ev) => onProxiedQrImgError(ev, sponsorScreen.qrUrl.trim(), 640)}
                   style={{
-                    width: 'min(28vw, 280px)',
-                    height: 'min(28vw, 280px)',
+                    width: 'min(28cqw, 280px)',
+                    height: 'min(28cqw, 280px)',
                     objectFit: 'contain',
                     background: '#fff',
                     borderRadius: 16,
@@ -6030,7 +6047,7 @@ const PublicDisplay: React.FC = () => {
                 />
                 <div
                   style={{
-                    fontSize: 'clamp(0.85rem, 1.6vmin, 1.15rem)',
+                    fontSize: 'clamp(0.85rem, 1.6cqmin, 1.15rem)',
                     fontWeight: 700,
                     letterSpacing: '0.12em',
                     textTransform: 'uppercase',
@@ -6067,34 +6084,34 @@ const PublicDisplay: React.FC = () => {
         const nightBoardComfortable = nightBoardRows <= 4;
         const colTemplate = 'minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(0, 1.55fr)';
         const titleSize = nightBoardDense
-          ? 'clamp(1.45rem, 3.4vmin, 2.6rem)'
-          : 'clamp(1.85rem, 4.4vmin, 3.4rem)';
+          ? 'clamp(1.45rem, 3.4cqmin, 2.6rem)'
+          : 'clamp(1.85rem, 4.4cqmin, 3.4rem)';
         const headerSize = nightBoardDense
-          ? 'clamp(0.95rem, 1.9vmin, 1.35rem)'
-          : 'clamp(1.1rem, 2.4vmin, 1.7rem)';
+          ? 'clamp(0.95rem, 1.9cqmin, 1.35rem)'
+          : 'clamp(1.1rem, 2.4cqmin, 1.7rem)';
         const roundSize = nightBoardDense
-          ? 'clamp(1.25rem, 2.8vmin, 2.1rem)'
+          ? 'clamp(1.25rem, 2.8cqmin, 2.1rem)'
           : nightBoardComfortable
-            ? 'clamp(1.65rem, 3.8vmin, 2.9rem)'
-            : 'clamp(1.45rem, 3.3vmin, 2.5rem)';
+            ? 'clamp(1.65rem, 3.8cqmin, 2.9rem)'
+            : 'clamp(1.45rem, 3.3cqmin, 2.5rem)';
         const prizeSize = nightBoardDense
-          ? 'clamp(1.25rem, 2.8vmin, 2.1rem)'
+          ? 'clamp(1.25rem, 2.8cqmin, 2.1rem)'
           : nightBoardComfortable
-            ? 'clamp(1.65rem, 3.8vmin, 2.9rem)'
-            : 'clamp(1.45rem, 3.3vmin, 2.5rem)';
+            ? 'clamp(1.65rem, 3.8cqmin, 2.9rem)'
+            : 'clamp(1.45rem, 3.3cqmin, 2.5rem)';
         const winnerSize = nightBoardDense
-          ? 'clamp(1.55rem, 3.6vmin, 2.75rem)'
+          ? 'clamp(1.55rem, 3.6cqmin, 2.75rem)'
           : nightBoardComfortable
-            ? 'clamp(2.1rem, 5.2vmin, 4rem)'
-            : 'clamp(1.85rem, 4.4vmin, 3.4rem)';
+            ? 'clamp(2.1rem, 5.2cqmin, 4rem)'
+            : 'clamp(1.85rem, 4.4cqmin, 3.4rem)';
         const rowPadY = nightBoardDense
-          ? 'clamp(12px, 1.6vmin, 20px)'
+          ? 'clamp(12px, 1.6cqmin, 20px)'
           : nightBoardComfortable
-            ? 'clamp(18px, 2.6vmin, 36px)'
-            : 'clamp(14px, 2vmin, 28px)';
+            ? 'clamp(18px, 2.6cqmin, 36px)'
+            : 'clamp(14px, 2cqmin, 28px)';
         const rowGap = nightBoardDense
-          ? 'clamp(8px, 1.2vmin, 14px)'
-          : 'clamp(12px, 1.8vmin, 22px)';
+          ? 'clamp(8px, 1.2cqmin, 14px)'
+          : 'clamp(12px, 1.8cqmin, 22px)';
 
         return (
         <div
@@ -6110,22 +6127,22 @@ const PublicDisplay: React.FC = () => {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: 'clamp(12px, 2.2vmin, 36px)',
+            padding: 'clamp(12px, 2.2cqmin, 36px)',
             pointerEvents: 'none',
           }}
         >
           <div
             style={{
-              width: 'min(96vw, 1760px)',
-              maxHeight: 'min(94vh, calc(100vh - 24px))',
+              width: 'min(96cqw, 1760px)',
+              maxHeight: 'min(94cqh, calc(100cqh - 24px))',
               overflow: 'auto',
               display: 'flex',
               flexDirection: 'column',
               background: pdGlass.glassPanelStrong,
-              border: `max(3px, 0.35vmin) solid ${pdGlass.borderMintStrong}`,
-              borderRadius: 'clamp(16px, 2.2vmin, 28px)',
+              border: `max(3px, 0.35cqmin) solid ${pdGlass.borderMintStrong}`,
+              borderRadius: 'clamp(16px, 2.2cqmin, 28px)',
               boxShadow: `${pdGlass.glowMint}, 0 32px 80px rgba(0,0,0,0.65)`,
-              padding: 'clamp(20px, 3.2vmin, 44px) clamp(22px, 3.6vmin, 52px)',
+              padding: 'clamp(20px, 3.2cqmin, 44px) clamp(22px, 3.6cqmin, 52px)',
               boxSizing: 'border-box',
             }}
           >
@@ -6137,7 +6154,7 @@ const PublicDisplay: React.FC = () => {
                 fontWeight: 900,
                 color: '#5dffc0',
                 textAlign: 'center',
-                marginBottom: 'clamp(14px, 2.4vmin, 28px)',
+                marginBottom: 'clamp(14px, 2.4cqmin, 28px)',
                 flexShrink: 0,
                 textShadow: '0 2px 18px rgba(0,0,0,0.55), 0 0 28px rgba(0,255,170,0.22)',
                 lineHeight: 1.1,
@@ -6149,8 +6166,8 @@ const PublicDisplay: React.FC = () => {
               style={{
                 display: 'grid',
                 gridTemplateColumns: colTemplate,
-                gap: 'clamp(12px, 2vmin, 28px)',
-                padding: `0 clamp(8px, 1.2vmin, 16px) clamp(10px, 1.4vmin, 16px)`,
+                gap: 'clamp(12px, 2cqmin, 28px)',
+                padding: `0 clamp(8px, 1.2cqmin, 16px) clamp(10px, 1.4cqmin, 16px)`,
                 fontSize: headerSize,
                 fontWeight: 800,
                 letterSpacing: '0.12em',
@@ -6158,7 +6175,7 @@ const PublicDisplay: React.FC = () => {
                 color: 'rgba(255,255,255,0.72)',
                 flexShrink: 0,
                 borderBottom: '1px solid rgba(255,255,255,0.14)',
-                marginBottom: 'clamp(10px, 1.5vmin, 18px)',
+                marginBottom: 'clamp(10px, 1.5cqmin, 18px)',
               }}
             >
               <span>Round</span>
@@ -6184,12 +6201,12 @@ const PublicDisplay: React.FC = () => {
                   style={{
                     display: 'grid',
                     gridTemplateColumns: colTemplate,
-                    gap: 'clamp(12px, 2vmin, 28px)',
+                    gap: 'clamp(12px, 2cqmin, 28px)',
                     alignItems: 'center',
-                    padding: `${rowPadY} clamp(14px, 2vmin, 28px)`,
-                    borderRadius: 'clamp(12px, 1.4vmin, 18px)',
+                    padding: `${rowPadY} clamp(14px, 2cqmin, 28px)`,
+                    borderRadius: 'clamp(12px, 1.4cqmin, 18px)',
                     background: 'rgba(255,255,255,0.06)',
-                    border: 'max(1px, 0.18vmin) solid rgba(0,255,136,0.28)',
+                    border: 'max(1px, 0.18cqmin) solid rgba(0,255,136,0.28)',
                     boxShadow: 'inset 0 0 0 1px rgba(0,0,0,0.18)',
                   }}
                 >
@@ -6229,7 +6246,7 @@ const PublicDisplay: React.FC = () => {
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'flex-end',
-                      gap: 'clamp(8px, 1.2vmin, 14px)',
+                      gap: 'clamp(8px, 1.2cqmin, 14px)',
                     }}
                   >
                     <PlayerAvatar avatar={w.avatar} name={w.playerName} size="md" />
@@ -6241,11 +6258,11 @@ const PublicDisplay: React.FC = () => {
             {roomPhase === 'round_complete' && currentRoundPrize ? (
               <div
                 style={{
-                  marginTop: 'clamp(14px, 2.2vmin, 24px)',
+                  marginTop: 'clamp(14px, 2.2cqmin, 24px)',
                   textAlign: 'center',
                   fontSize: nightBoardDense
-                    ? 'clamp(1.05rem, 2.2vmin, 1.55rem)'
-                    : 'clamp(1.2rem, 2.6vmin, 1.9rem)',
+                    ? 'clamp(1.05rem, 2.2cqmin, 1.55rem)'
+                    : 'clamp(1.2rem, 2.6cqmin, 1.9rem)',
                   fontWeight: 700,
                   color: 'rgba(255,255,255,0.78)',
                   flexShrink: 0,
@@ -6260,7 +6277,7 @@ const PublicDisplay: React.FC = () => {
         );
       })()}
 
-      {typeof document !== 'undefined' &&
+      {overlayRoot &&
         createPortal(
       <>
       <AnimatePresence>
@@ -6282,8 +6299,8 @@ const PublicDisplay: React.FC = () => {
               top: `${headerToastTopPx}px`,
               marginLeft: 'auto',
               marginRight: 'auto',
-              width: isBigWinCelebration ? 'min(96vw, 1500px)' : 'fit-content',
-              maxWidth: isBigWinCelebration ? 'min(96vw, 1500px)' : 'min(92vw, 720px)',
+              width: isBigWinCelebration ? 'min(96cqw, 1500px)' : 'fit-content',
+              maxWidth: isBigWinCelebration ? 'min(96cqw, 1500px)' : 'min(92cqw, 720px)',
               zIndex: 10020,
               background: isBigWinCelebration
                 ? `linear-gradient(165deg, rgba(0,255,136,0.35) 0%, rgba(139,92,246,0.28) 50%, ${pdGlass.void} 100%)`
@@ -6297,7 +6314,7 @@ const PublicDisplay: React.FC = () => {
                 : undefined,
               color: '#f6fffc',
               padding: isBigWinCelebration
-                ? 'clamp(22px, 3.8vw, 48px) clamp(28px, 5.5vw, 72px)'
+                ? 'clamp(22px, 3.8cqw, 48px) clamp(28px, 5.5cqw, 72px)'
                 : '12px 18px',
               borderRadius: isBigWinCelebration ? 22 : 12,
               fontWeight: 900,
@@ -6307,15 +6324,15 @@ const PublicDisplay: React.FC = () => {
                 ? '0 2px 0 rgba(0,0,0,0.35), 0 0 40px rgba(0,255,170,0.55), 0 0 90px rgba(0,255,200,0.25)'
                 : undefined,
               fontSize: isBigWinCelebration
-                ? 'clamp(1.85rem, 1.1rem + 4.2vw, 5.25rem)'
-                : 'clamp(1rem, 2vw + 0.4rem, 1.65rem)',
+                ? 'clamp(1.85rem, 1.1rem + 4.2cqw, 5.25rem)'
+                : 'clamp(1rem, 2cqw + 0.4rem, 1.65rem)',
               lineHeight: isBigWinCelebration ? 1.1 : 1.25,
             }}
           >
             {isBigWinCelebration && (
               <div
                 style={{
-                  fontSize: 'clamp(0.75rem, 0.35rem + 1.5vw, 1.35rem)',
+                  fontSize: 'clamp(0.75rem, 0.35rem + 1.5cqw, 1.35rem)',
                   letterSpacing: '0.28em',
                   textTransform: 'uppercase',
                   opacity: 0.92,
@@ -6331,7 +6348,7 @@ const PublicDisplay: React.FC = () => {
               {isBigWinCelebration && (
                 <Trophy
                   strokeWidth={2.2}
-                  style={{ flexShrink: 0, filter: 'drop-shadow(0 0 12px rgba(0,255,170,0.8))', width: 'clamp(36px, 8vw, 64px)', height: 'clamp(36px, 8vw, 64px)' }}
+                  style={{ flexShrink: 0, filter: 'drop-shadow(0 0 12px rgba(0,255,170,0.8))', width: 'clamp(36px, 8cqw, 64px)', height: 'clamp(36px, 8cqw, 64px)' }}
                   aria-hidden
                 />
               )}
@@ -6353,7 +6370,7 @@ const PublicDisplay: React.FC = () => {
               top: `${headerToastTopPx}px`,
               marginLeft: 'auto',
               marginRight: 'auto',
-              maxWidth: 'min(92vw, 720px)',
+              maxWidth: 'min(92cqw, 720px)',
               width: 'fit-content',
               zIndex: 10010,
               padding: '14px 20px',
@@ -6362,7 +6379,7 @@ const PublicDisplay: React.FC = () => {
               border: '1px solid rgba(0,200,255,0.5)',
               color: '#e8f8ff',
               fontWeight: 700,
-              fontSize: 'clamp(0.95rem, 2vw, 1.25rem)',
+              fontSize: 'clamp(0.95rem, 2cqw, 1.25rem)',
               textAlign: 'center',
               boxShadow: '0 8px 32px rgba(0,0,0,0.45)',
             }}
@@ -6380,12 +6397,12 @@ const PublicDisplay: React.FC = () => {
             exit={{ opacity: 0, scale: 0.9 }}
             transition={{ type: 'spring', stiffness: 420, damping: 24 }}
             style={{
-              // Centered over the sidebar column (.bottom-row is 0.45fr/1.55fr → left col ≈ 22.5vw),
+              // Centered over the sidebar column (.bottom-row is 0.45fr/1.55fr → left col ≈ 22.5cqw),
               // in the negative space between the QR/logo panel and the bottom edge.
               position: 'fixed',
               left: 0,
-              bottom: '2.5vh',
-              width: '22.5vw',
+              bottom: '2.5cqh',
+              width: '22.5cqw',
               display: 'flex',
               justifyContent: 'center',
               zIndex: 10000,
@@ -6417,24 +6434,24 @@ const PublicDisplay: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              padding: 'clamp(16px, 4vmin, 56px)',
+              padding: 'clamp(16px, 4cqmin, 56px)',
               boxSizing: 'border-box',
             }}
           >
             <div
               style={{
-                maxWidth: 'min(96vw, 920px)',
+                maxWidth: 'min(96cqw, 920px)',
                 textAlign: 'center',
                 fontWeight: 900,
                 letterSpacing: '0.04em',
                 lineHeight: 1.25,
-                fontSize: 'clamp(1.65rem, min(4.8vmin, 3.8vh), 3.35rem)',
+                fontSize: 'clamp(1.65rem, min(4.8cqmin, 3.8cqh), 3.35rem)',
                 color: '#f4fffb',
                 textShadow: '0 4px 28px rgba(0,0,0,0.65), 0 0 48px rgba(0,255,190,0.35)',
-                padding: 'clamp(28px, 5vmin, 52px) clamp(24px, 5vmin, 56px)',
-                borderRadius: 'clamp(18px, 2.5vmin, 28px)',
+                padding: 'clamp(28px, 5cqmin, 52px) clamp(24px, 5cqmin, 56px)',
+                borderRadius: 'clamp(18px, 2.5cqmin, 28px)',
                 background: pdGlass.glassPanelStrong,
-                border: 'max(2px, 0.22vmin) solid rgba(0,255,200,0.42)',
+                border: 'max(2px, 0.22cqmin) solid rgba(0,255,200,0.42)',
                 boxShadow:
                   '0 24px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08) inset, 0 0 72px rgba(0,255,170,0.22)',
               }}
@@ -6445,7 +6462,7 @@ const PublicDisplay: React.FC = () => {
         )}
       </AnimatePresence>
       </>,
-      document.body
+      overlayRoot
         )}
       <AnimatePresence>
         {showSplash && (
@@ -6464,7 +6481,7 @@ const PublicDisplay: React.FC = () => {
               flexDirection: 'column',
               alignItems: 'stretch',
               justifyContent: 'flex-start',
-              padding: 'clamp(16px, 2.5vmin, 40px) clamp(8px, 1.2vmin, 28px) clamp(28px, 4vmin, 64px)',
+              padding: 'clamp(16px, 2.5cqmin, 40px) clamp(8px, 1.2cqmin, 28px) clamp(28px, 4cqmin, 64px)',
               overflowX: 'hidden',
               overflowY: 'auto',
               boxSizing: 'border-box',
@@ -6485,8 +6502,8 @@ const PublicDisplay: React.FC = () => {
                   position: 'absolute',
                   bottom: '-12%',
                   left: '-6%',
-                  width: 'min(75vmin, 95vw)',
-                  height: 'min(75vmin, 95vw)',
+                  width: 'min(75cqmin, 95cqw)',
+                  height: 'min(75cqmin, 95cqw)',
                   borderRadius: '50%',
                   background: 'radial-gradient(circle, rgba(0,255,180,0.2) 0%, transparent 68%)',
                   filter: 'blur(52px)',
@@ -6497,8 +6514,8 @@ const PublicDisplay: React.FC = () => {
                   position: 'absolute',
                   top: '-8%',
                   right: '-4%',
-                  width: 'min(50vmin, 65vw)',
-                  height: 'min(50vmin, 65vw)',
+                  width: 'min(50cqmin, 65cqw)',
+                  height: 'min(50cqmin, 65cqw)',
                   borderRadius: '50%',
                   background: 'radial-gradient(circle, rgba(130,100,255,0.22) 0%, transparent 64%)',
                   filter: 'blur(44px)',
@@ -6520,7 +6537,7 @@ const PublicDisplay: React.FC = () => {
                 position: 'relative',
                 zIndex: 1,
                 width: '100%',
-                maxWidth: 'min(calc(100vw - clamp(16px, 4vmin, 56px)), 2800px)',
+                maxWidth: 'min(calc(100cqw - clamp(16px, 4cqmin, 56px)), 2800px)',
                 minWidth: 0,
                 margin: '0 auto',
                 flex: 1,
@@ -6535,15 +6552,15 @@ const PublicDisplay: React.FC = () => {
                 flexDirection: 'column',
                 alignItems: 'stretch',
                 width: '100%',
-                gap: 'clamp(16px, 2.75vmin, 40px)',
+                gap: 'clamp(16px, 2.75cqmin, 40px)',
                 flex: 1,
                 minHeight: 0,
               }}
             >
-            <div style={{ textAlign: 'center', width: '100%', marginBottom: 'clamp(6px, 1.2vmin, 18px)', flexShrink: 0 }}>
+            <div style={{ textAlign: 'center', width: '100%', marginBottom: 'clamp(6px, 1.2cqmin, 18px)', flexShrink: 0 }}>
               <div
                 style={{
-                  fontSize: 'clamp(5rem, 11vw, 9rem)',
+                  fontSize: 'clamp(5rem, 11cqw, 9rem)',
                   fontWeight: 1000,
                   letterSpacing: '0.05em',
                   backgroundImage: pdGlass.titleGradient,
@@ -6556,13 +6573,13 @@ const PublicDisplay: React.FC = () => {
               >
                 Tempo
               </div>
-              <div style={{ fontSize: 'clamp(1.8rem, 3.8vw, 2.6rem)', opacity: 0.98, marginTop: 18, display: 'none' }}>The game is on, the volume is up, the win is yours.</div>
+              <div style={{ fontSize: 'clamp(1.8rem, 3.8cqw, 2.6rem)', opacity: 0.98, marginTop: 18, display: 'none' }}>The game is on, the volume is up, the win is yours.</div>
               <PublicDisplayTempoBallRow seeds={ballAnimSeedsRef.current} variant="splash" />
               <div
                 style={{
-                  fontSize: 'clamp(1.35rem, min(4.5vmin, 3.2vh), 4rem)',
+                  fontSize: 'clamp(1.35rem, min(4.5cqmin, 3.2cqh), 4rem)',
                   opacity: 0.94,
-                  marginTop: 'clamp(6px, 1.2vmin, 14px)',
+                  marginTop: 'clamp(6px, 1.2cqmin, 14px)',
                   fontWeight: 700,
                   color: 'rgba(240,252,255,0.95)',
                   textShadow: '0 2px 20px rgba(0,0,0,0.35)',
@@ -6580,9 +6597,9 @@ const PublicDisplay: React.FC = () => {
                   repeatType: 'mirror',
                 }}
                 style={{
-                  height: 'max(3px, 0.4vmin)',
+                  height: 'max(3px, 0.4cqmin)',
                   width: 'min(78%, 900px)',
-                  margin: 'clamp(6px, 1.2vmin, 16px) auto 0',
+                  margin: 'clamp(6px, 1.2cqmin, 16px) auto 0',
                   background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.65), transparent)',
                   borderRadius: 4,
                   opacity: 0.85,
@@ -6592,7 +6609,7 @@ const PublicDisplay: React.FC = () => {
             <div
               className="public-display-splash-bottom"
               style={{
-                gap: 'clamp(20px, 3.5vmin, 48px)',
+                gap: 'clamp(20px, 3.5cqmin, 48px)',
                 width: '100%',
                 minWidth: 0,
                 flex: 1,
@@ -6636,14 +6653,14 @@ const PublicDisplay: React.FC = () => {
                   width: '100%',
                   flex: 1,
                   minHeight: 0,
-                  maxHeight: 'min(calc(100svh - 8rem), 88vh)',
+                  maxHeight: 'min(calc(100cqh - 8rem), 88cqh)',
                   display: 'flex',
                   flexDirection: 'column',
                   overflow: 'hidden',
-                  padding: 'clamp(6px, 0.95vmin, 14px) clamp(8px, 1.2vmin, 16px)',
-                  borderRadius: 'clamp(18px, 2.5vmin, 26px)',
+                  padding: 'clamp(6px, 0.95cqmin, 14px) clamp(8px, 1.2cqmin, 16px)',
+                  borderRadius: 'clamp(18px, 2.5cqmin, 26px)',
                 background: `linear-gradient(165deg, rgba(139,92,246,0.22) 0%, rgba(139,92,246,0.12) 45%, rgba(0,255,136,0.12) 100%)`,
-                  border: 'max(2px, 0.25vmin) solid rgba(100, 210, 200, 0.42)',
+                  border: 'max(2px, 0.25cqmin) solid rgba(100, 210, 200, 0.42)',
                   boxShadow:
                     '0 0 0 1px rgba(255,255,255,0.08) inset, 0 24px 56px rgba(0,0,0,0.42), 0 0 40px rgba(0,255,200,0.08), 0 0 36px rgba(130,100,255,0.1)',
                   boxSizing: 'border-box',
@@ -6665,7 +6682,7 @@ const PublicDisplay: React.FC = () => {
                       <div className="public-display-splash-join-card__eyebrow">Phone or tablet</div>
                       <div
                         style={{
-                          fontSize: 'clamp(1.92rem, min(5.6vmin, 4.75vh), 3.9rem)',
+                          fontSize: 'clamp(1.92rem, min(5.6cqmin, 4.75cqh), 3.9rem)',
                           fontWeight: 900,
                           color: '#eafff8',
                           letterSpacing: '0.06em',
@@ -6695,7 +6712,7 @@ const PublicDisplay: React.FC = () => {
                     </div>
                     <div
                       style={{
-                        fontSize: 'clamp(1.95rem, min(6.5vmin, 5.35vh), 4.4rem)',
+                        fontSize: 'clamp(1.95rem, min(6.5cqmin, 5.35cqh), 4.4rem)',
                         fontWeight: 800,
                         color: 'rgba(230,240,255,0.94)',
                         letterSpacing: '0.18em',
@@ -6714,12 +6731,12 @@ const PublicDisplay: React.FC = () => {
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
-                        gap: 'clamp(8px, 1.4vmin, 14px)',
+                        gap: 'clamp(8px, 1.4cqmin, 14px)',
                       }}
                     >
                       <span
                         style={{
-                          fontSize: 'clamp(1.78rem, min(5.4vmin, 4.75vh), 3.85rem)',
+                          fontSize: 'clamp(1.78rem, min(5.4cqmin, 4.75cqh), 3.85rem)',
                           fontWeight: 700,
                           color: 'rgba(240,248,255,0.98)',
                           lineHeight: 1.2,
@@ -6745,8 +6762,8 @@ const PublicDisplay: React.FC = () => {
                           overflowX: 'auto',
                           overflowY: 'hidden',
                           WebkitOverflowScrolling: 'touch',
-                          paddingLeft: 'clamp(3px, 0.75vmin, 9px)',
-                          paddingRight: 'clamp(3px, 0.75vmin, 9px)',
+                          paddingLeft: 'clamp(3px, 0.75cqmin, 9px)',
+                          paddingRight: 'clamp(3px, 0.75cqmin, 9px)',
                           paddingBottom: 4,
                           scrollbarGutter: 'stable',
                           touchAction: 'pan-x',
@@ -6779,7 +6796,7 @@ const PublicDisplay: React.FC = () => {
                     </div>
                     <div
                       style={{
-                        fontSize: 'clamp(1.68rem, min(5.6vmin, 5vh), 3.85rem)',
+                        fontSize: 'clamp(1.68rem, min(5.6cqmin, 5cqh), 3.85rem)',
                         fontWeight: 700,
                         opacity: 0.96,
                         letterSpacing: '0.02em',
@@ -6795,7 +6812,7 @@ const PublicDisplay: React.FC = () => {
                     <div
                       className="public-display-splash-join-card__room-code"
                       style={{
-                        fontSize: 'clamp(2.6rem, min(11vmin, 9.25vh), 6.85rem)',
+                        fontSize: 'clamp(2.6rem, min(11cqmin, 9.25cqh), 6.85rem)',
                         fontWeight: 1000,
                         color: pdGlass.mint,
                         textShadow: '0 0 32px rgba(0,255,136,0.65), 0 0 40px rgba(139,92,246,0.4)',
@@ -6842,8 +6859,8 @@ const PublicDisplay: React.FC = () => {
             {Array.from({ length: winnerName.startsWith('🔄') ? 48 : 110 }).map((_, i) => (
               <motion.div
                 key={i}
-                initial={{ x: Math.random() * window.innerWidth, y: -20, rotate: 0, opacity: 0.9 }}
-                animate={{ y: window.innerHeight + 40, rotate: 360 * (Math.random() > 0.5 ? 1 : -1) }}
+                initial={{ x: Math.random() * PUBLIC_DISPLAY_DESIGN_WIDTH, y: -20, rotate: 0, opacity: 0.9 }}
+                animate={{ y: PUBLIC_DISPLAY_DESIGN_HEIGHT + 40, rotate: 360 * (Math.random() > 0.5 ? 1 : -1) }}
                 transition={{ duration: 1.2 + Math.random() * 0.6, ease: 'easeIn' }}
                 style={{
                   position: 'absolute',
@@ -7277,6 +7294,7 @@ const PublicDisplay: React.FC = () => {
         </div>
       </div>
     </div>
+    </PublicDisplayCanonShell>
   );
 };
 

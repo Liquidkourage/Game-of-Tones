@@ -18,7 +18,8 @@
 .App .public-display--glass::before,
 .App .public-display--glass::after {
   content: '';
-  position: fixed;
+  /* absolute (not fixed): stay inside the 1920×1080 canon stage under transform scale */
+  position: absolute;
   pointer-events: none;
   z-index: 0;
   border-radius: 50%;
@@ -28,16 +29,16 @@
 .App .public-display--glass::before {
   top: -12%;
   left: -8%;
-  width: min(80vmin, 95vw);
-  height: min(80vmin, 95vw);
+  width: min(80cqmin, 95cqw);
+  height: min(80cqmin, 95cqw);
   background: radial-gradient(circle, rgba(var(--pd-violet-rgb), 0.55) 0%, transparent 68%);
 }
 
 .App .public-display--glass::after {
   bottom: -12%;
   right: -6%;
-  width: min(65vmin, 80vw);
-  height: min(65vmin, 80vw);
+  width: min(65cqmin, 80cqw);
+  height: min(65cqmin, 80cqw);
   background: radial-gradient(circle, rgba(var(--pd-mint-rgb), 0.28) 0%, transparent 68%);
 }
 
@@ -191,7 +192,7 @@
 
 .App .public-display--glass .call-list-display__body {
   flex: 1 1 auto;
-  min-height: min(48vh, 560px);
+  min-height: min(48cqh, 560px);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -370,8 +371,8 @@
 }
 
 .App .public-display--glass .call-number {
-  width: clamp(32px, 4vmin, 48px);
-  height: clamp(32px, 4vmin, 48px);
+  width: clamp(32px, 4cqmin, 48px);
+  height: clamp(32px, 4cqmin, 48px);
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -385,7 +386,7 @@
   );
   color: var(--pd-mint);
   font-weight: 900;
-  font-size: clamp(0.8rem, 1.45vmin, 1.05rem);
+  font-size: clamp(0.8rem, 1.45cqmin, 1.05rem);
   line-height: 1;
   text-shadow: 0 0 12px rgba(var(--pd-mint-rgb), 0.55);
   box-shadow:
@@ -429,15 +430,15 @@
   right: 12px;
   bottom: 12px;
   z-index: 6000;
-  max-width: min(520px, 92vw);
-  max-height: min(42vh, 360px);
+  max-width: min(520px, 92cqw);
+  max-height: min(42cqh, 360px);
   overflow: auto;
   padding: 12px 14px;
   border-radius: 12px;
   border: 2px solid rgba(var(--pd-mint-rgb), 0.85);
   background: rgba(8, 8, 16, 0.94);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55);
-  font-size: clamp(13px, 1.6vmin, 17px);
+  font-size: clamp(13px, 1.6cqmin, 17px);
   line-height: 1.35;
   color: #e8f4f8;
   pointer-events: none;
@@ -551,14 +552,14 @@
 .public-display-reveal-toast {
   box-sizing: border-box;
   width: fit-content;
-  max-width: min(21vw, 560px);
-  padding: clamp(14px, 1.9vmin, 22px) clamp(22px, 3vmin, 38px);
+  max-width: min(21cqw, 560px);
+  padding: clamp(14px, 1.9cqmin, 22px) clamp(22px, 3cqmin, 38px);
   border-radius: 18px;
   background: rgba(0, 0, 0, 0.92);
   color: #00ff88;
   font-weight: 900;
   letter-spacing: 0.05em;
-  font-size: clamp(1.6rem, 3.8vmin, 2.8rem);
+  font-size: clamp(1.6rem, 3.8cqmin, 2.8rem);
   line-height: 1.25;
   text-align: center;
   white-space: normal;
@@ -590,8 +591,8 @@
 
 @media (max-width: 720px) {
   .public-display-reveal-toast {
-    max-width: min(80vw, 420px);
-    font-size: clamp(1.05rem, 4.4vmin, 1.5rem);
+    max-width: min(80cqw, 420px);
+    font-size: clamp(1.05rem, 4.4cqmin, 1.5rem);
     padding: 10px 16px;
   }
 }

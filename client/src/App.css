@@ -291,11 +291,17 @@ body {
   min-height: 0;
 }
 
-/* Display routes render no site header — fill the full viewport. */
+/* Display routes render no site header — fill the canon stage (or letterbox). */
+.app-main {
+  position: relative;
+}
+.app-main .public-display-viewport {
+  margin-top: 0;
+}
 .app-main .public-display {
   margin-top: 0;
   height: 100%;
-  max-width: 100vw;
+  max-width: none;
   overflow-x: hidden;
   width: 100%;
 }
@@ -416,19 +422,57 @@ body {
 /* Public Display overrides (source of truth). The .App prefix increases specificity
    so these rules reliably win over any legacy duplicates in index.css. */
 
-/* Lock the app shell to the viewport on /display so XGA projectors don't grow a page scroll. */
-.App:has(.public-display) {
-  height: 100dvh;
-  max-height: 100dvh;
+/* Lock the app shell to the viewport on /display (outer letterbox only). */
+.App:has(.public-display),
+.App:has(.public-display-viewport) {
+  height: 100cqh;
+  max-height: 100cqh;
   min-height: 0;
   overflow: hidden;
+  background: #000;
 }
 .App:has(.public-display) .app-container,
-.App:has(.public-display) .app-main {
+.App:has(.public-display) .app-main,
+.App:has(.public-display-viewport) .app-container,
+.App:has(.public-display-viewport) .app-main {
   height: 100%;
   max-height: 100%;
   min-height: 0;
   overflow: hidden;
+  background: #000;
+}
+
+/**
+ * Canon 1920×1080 stage: all public-display layout is authored for this canvas,
+ * then uniformly scaled into the real window (letterbox/pillarbox). Real viewport
+ * aspect must not reflow the stage — no XGA/portrait media overrides.
+ */
+.public-display-viewport {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  z-index: 0;
+}
+.public-display-stage {
+  width: 1920px;
+  height: 1080px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  container-type: size;
+  container-name: pd-canon;
+  background: #0a0a14;
+}
+.public-display-stage > .public-display,
+.public-display-stage > .public-display-connect {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
 }
 
 .App .public-display {
@@ -443,8 +487,8 @@ body {
 .App .display-content {
   height: 100%;
   min-height: 0;
-  /* Keep pattern title / prize clear of the viewport edge (and absolute TEMPO lockup). */
-  padding: max(22px, calc(env(safe-area-inset-top, 0px) + 10px)) 14px 12px;
+  /* Design-canvas padding (1080p). Safe-area ignored so every device matches canon. */
+  padding: 22px 14px 12px;
   box-sizing: border-box;
   overflow: hidden;
 }
@@ -453,7 +497,8 @@ body {
   min-height: 0;
   /* Always side-by-side on the projector (pattern rail + call board). */
   grid-template-columns: minmax(160px, 0.42fr) minmax(0, 1.58fr);
-  gap: clamp(8px, 1.1vw, 15px);
+  /* 1.1cqw @ 1920 → ~21px; keep 1080p clamp band via cqw */
+  gap: clamp(8px, 1.1cqw, 15px);
 }
 .App .call-col, .App .left-col { height: 100%; min-height: 0; }
 .App .left-col {
@@ -462,39 +507,12 @@ body {
   gap: 12px;
   overflow: hidden;
 }
-
-/* XGA / short landscape projectors (1024×768): tighten chrome so 5 call rows fit. */
-@media (max-height: 820px) and (orientation: landscape) {
-  .App .display-content {
-    padding: max(8px, env(safe-area-inset-top, 0px)) 8px 6px;
-  }
-  .App .left-col {
-    gap: 6px;
-  }
-  .App .left-col .bingo-card-display.public-pattern-panel {
-    padding: 8px 8px 6px;
-  }
-  .App .left-col .info-grid {
-    max-height: 32vh;
-  }
-  .App .call-columns-header {
-    margin-bottom: 4px;
-  }
-}
-
-/* Narrow portrait only — never collapse landscape XGA. */
-@media (max-width: 900px) and (orientation: portrait) {
-  .App .public-display .bottom-row {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-}
 .App .left-col .bingo-card-display.public-pattern-panel {
   flex: 1 1 auto;
   height: auto;
   max-height: 100%;
   min-height: 0;
-  padding: max(18px, calc(env(safe-area-inset-top, 0px) + 8px)) 12px 12px;
+  padding: 18px 12px 12px;
 }
 .App .left-col .public-pattern-header.center {
   overflow: visible;
@@ -570,7 +588,7 @@ body {
 }
 .App .left-col .info-grid {
   flex: 0 1 auto;
-  max-height: 40vh;
+  max-height: 40cqh;
   min-height: 0;
 }
 
@@ -630,7 +648,7 @@ body {
 
 .App .call-col-title .call-playlist-name {
   font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
-  font-size: clamp(1.15rem, 2.35vmin, 1.85rem);
+  font-size: clamp(1.15rem, 2.35cqmin, 1.85rem);
   font-weight: 700;
   line-height: 1.12;
   letter-spacing: 0.05em;
@@ -650,7 +668,7 @@ body {
 
 .App .call-col-title .call-playlist-name .call-col-playlist-label {
   font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
-  font-size: clamp(1.05rem, 2.05vmin, 1.55rem) !important;
+  font-size: clamp(1.05rem, 2.05cqmin, 1.55rem) !important;
   font-weight: 700;
   letter-spacing: 0.04em;
   line-height: 1.12 !important;
@@ -684,7 +702,7 @@ body {
 
 .App .call-columns-header--1x75-single .call-col-title--1x75-playlist-span .call-playlist-name {
   font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
-  font-size: clamp(1.35rem, 2.85vmin, 2.15rem);
+  font-size: clamp(1.35rem, 2.85cqmin, 2.15rem);
   font-weight: 700;
   letter-spacing: 0.05em;
   text-align: center;
@@ -755,7 +773,7 @@ body {
   z-index: 3;
   padding: 2px 10px;
   border-radius: 999px;
-  font-size: clamp(0.65rem, 1.1vw, 0.85rem);
+  font-size: clamp(0.65rem, 1.1cqw, 0.85rem);
   font-weight: 900;
   letter-spacing: 0.14em;
   line-height: 1.2;
@@ -1042,7 +1060,7 @@ body {
 .App .public-display .call-list-content--5x15 .call-song-info {
   overflow: hidden;
   justify-content: flex-start;
-  gap: clamp(2px, 0.35vmin, 5px);
+  gap: clamp(2px, 0.35cqmin, 5px);
 }
 
 .App .call-carousel-col-inner > .call-item:hover {
@@ -2418,9 +2436,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(8px, 1.5vmin, 20px);
+  gap: clamp(8px, 1.5cqmin, 20px);
   flex-wrap: wrap;
-  padding: clamp(8px, 1.2vmin, 16px) clamp(14px, 2.2vmin, 32px);
+  padding: clamp(8px, 1.2cqmin, 16px) clamp(14px, 2.2cqmin, 32px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(0, 0, 0, 0.28);
   flex-shrink: 0;
@@ -2428,8 +2446,8 @@ body {
 
 /* Top strip during main call list only: readable on a wall but secondary to song grid. */
 .public-display-venue-logo {
-  max-height: clamp(48px, min(11vmin, 10vh), 160px);
-  max-width: min(56vw, 480px);
+  max-height: clamp(48px, min(11cqmin, 10cqh), 160px);
+  max-width: min(56cqw, 480px);
   width: auto;
   height: auto;
   object-fit: contain;
@@ -2440,8 +2458,8 @@ body {
  * Splash + rules: hero logo — wall-scale (larger than TEMPO balls on typical projectors).
  */
 .public-display-venue-logo--hero {
-  max-height: clamp(200px, min(44vmin, 38vh), 560px);
-  max-width: min(96vw, 1200px);
+  max-height: clamp(200px, min(44cqmin, 38cqh), 560px);
+  max-width: min(96cqw, 1200px);
   filter: drop-shadow(0 14px 36px rgba(0, 0, 0, 0.55));
 }
 
@@ -2460,8 +2478,8 @@ body {
   justify-content: center;
   min-width: 0;
   min-height: 0;
-  padding: clamp(5px, 0.85vmin, 11px);
-  border-radius: clamp(14px, 2vmin, 20px);
+  padding: clamp(5px, 0.85cqmin, 11px);
+  border-radius: clamp(14px, 2cqmin, 20px);
   background: rgba(0, 0, 0, 0.22);
   box-shadow:
     inset 0 0 0 1px rgba(100, 200, 255, 0.16),
@@ -2471,7 +2489,7 @@ body {
 .public-display-splash-join-card__logo-tile .public-display-venue-logo--hero {
   max-width: 100%;
   object-fit: contain;
-  max-height: clamp(204px, min(50vmin, 44svh), 640px);
+  max-height: clamp(204px, min(50cqmin, 44cqh), 640px);
 }
 
 /* Splash: combined join card — fills join column; side-by-side when wide. */
@@ -2483,7 +2501,7 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  max-height: min(calc(100svh - 8rem), 88vh);
+  max-height: min(calc(100cqh - 8rem), 88cqh);
   overflow-x: hidden;
   overflow-y: hidden;
 }
@@ -2497,13 +2515,13 @@ body {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: clamp(8px, 1.2vmin, 16px);
+  gap: clamp(8px, 1.2cqmin, 16px);
   align-items: stretch;
   min-width: 0;
 }
 
 .public-display-splash-join-card__eyebrow {
-  font-size: clamp(1.38rem, min(4.05vmin, 3.45vh), 1.88rem);
+  font-size: clamp(1.38rem, min(4.05cqmin, 3.45cqh), 1.88rem);
   font-weight: 800;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -2516,9 +2534,9 @@ body {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: clamp(3px, 0.5vmin, 8px);
-  padding: clamp(4px, 0.75vmin, 9px) clamp(6px, 0.95vmin, 10px);
-  border-radius: clamp(14px, 2vmin, 20px);
+  gap: clamp(3px, 0.5cqmin, 8px);
+  padding: clamp(4px, 0.75cqmin, 9px) clamp(6px, 0.95cqmin, 10px);
+  border-radius: clamp(14px, 2cqmin, 20px);
   background: rgba(0, 0, 0, 0.24);
   box-shadow:
     inset 0 0 0 1px rgba(0, 255, 200, 0.14),
@@ -2535,9 +2553,9 @@ body {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: clamp(4px, 0.75vmin, 9px);
-  padding: clamp(6px, 0.95vmin, 12px) clamp(8px, 1.1vmin, 12px);
-  border-radius: clamp(14px, 2vmin, 20px);
+  gap: clamp(4px, 0.75cqmin, 9px);
+  padding: clamp(6px, 0.95cqmin, 12px) clamp(8px, 1.1cqmin, 12px);
+  border-radius: clamp(14px, 2cqmin, 20px);
   background: rgba(0, 0, 0, 0.2);
   box-shadow:
     inset 0 0 0 1px rgba(160, 140, 255, 0.18),
@@ -2567,13 +2585,13 @@ body {
  */
 .public-display-splash-join-card__qr-wrap img {
   display: block;
-  width: min(100%, clamp(220px, min(31vw, 31vh), 560px));
+  width: min(100%, clamp(220px, min(31cqw, 31cqh), 560px));
   max-width: 100%;
   height: auto;
-  max-height: min(72cqh, 70vmin, 68vh, 680px);
+  max-height: min(72cqh, 70cqmin, 68cqh, 680px);
   aspect-ratio: 1 / 1;
   object-fit: contain;
-  border-radius: clamp(10px, 1.6vmin, 16px);
+  border-radius: clamp(10px, 1.6cqmin, 16px);
   border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
 }
@@ -2583,9 +2601,9 @@ body {
   max-width: 100%;
   margin-left: auto;
   margin-right: auto;
-  margin-top: clamp(3px, 0.45vmin, 7px);
-  padding: clamp(8px, 1.1vmin, 14px) clamp(10px, 1.65vmin, 20px);
-  border-radius: clamp(12px, 1.8vmin, 18px);
+  margin-top: clamp(3px, 0.45cqmin, 7px);
+  padding: clamp(8px, 1.1cqmin, 14px) clamp(10px, 1.65cqmin, 20px);
+  border-radius: clamp(12px, 1.8cqmin, 18px);
   background: rgba(0, 20, 24, 0.55);
   border: 1px solid rgba(0, 255, 200, 0.22);
   box-sizing: border-box;
@@ -2599,7 +2617,7 @@ body {
     /* Narrow fixed-purpose QR column on the left — reads tall on wall displays */
     grid-template-columns: minmax(260px, 30cqw) minmax(280px, 1fr) minmax(240px, 28cqw);
     align-items: stretch;
-    gap: clamp(8px, 1.5vmin, 16px);
+    gap: clamp(8px, 1.5cqmin, 16px);
     min-height: 0;
   }
 
@@ -2617,7 +2635,7 @@ body {
   }
 
   .public-display-splash-join-card__split--triple .public-display-splash-join-card__qr-wrap img {
-    max-height: min(78cqh, 74vmin, 72vh, 760px);
+    max-height: min(78cqh, 74cqmin, 72cqh, 760px);
   }
 
   .public-display-splash-join-card__split--triple .public-display-splash-join-card__manual {
@@ -2625,13 +2643,13 @@ body {
     justify-content: space-evenly;
     flex: unset;
     min-height: 0;
-    padding: clamp(8px, 1.45vmin, 18px) clamp(10px, 1.65vmin, 20px);
+    padding: clamp(8px, 1.45cqmin, 18px) clamp(10px, 1.65cqmin, 20px);
   }
 
   .public-display-splash-join-card__split--triple
     .public-display-splash-join-card__manual:not(.public-display-splash-join-card__manual--solo)
     .public-display-splash-join-card__eyebrow {
-    font-size: clamp(1.48rem, min(4.3vmin, 3.65vh), 1.98rem);
+    font-size: clamp(1.48rem, min(4.3cqmin, 3.65cqh), 1.98rem);
     align-self: center;
     width: 100%;
   }
@@ -2644,7 +2662,7 @@ body {
 
   .public-display-splash-join-card__split--triple .public-display-splash-join-card__logo-tile .public-display-venue-logo--hero {
     max-height: min(
-      clamp(218px, min(46vmin, 40svh), 600px),
+      clamp(218px, min(46cqmin, 40cqh), 600px),
       80cqh
     );
     max-width: 100%;
@@ -2656,7 +2674,7 @@ body {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
-    gap: clamp(8px, 1.5vmin, 16px);
+    gap: clamp(8px, 1.5cqmin, 16px);
     min-height: 0;
   }
 
@@ -2666,7 +2684,7 @@ body {
 
   .public-display-splash-join-card__split--hero-pair .public-display-splash-join-card__logo-tile .public-display-venue-logo--hero {
     max-height: min(
-      clamp(226px, min(48vmin, 42svh), 620px),
+      clamp(226px, min(48cqmin, 42cqh), 620px),
       82cqh
     );
   }
@@ -2678,7 +2696,7 @@ body {
     ) {
     flex-direction: row;
     align-items: stretch;
-    gap: clamp(8px, 1.5vmin, 16px);
+    gap: clamp(8px, 1.5cqmin, 16px);
     min-height: 0;
   }
 
@@ -2686,8 +2704,8 @@ body {
       .public-display-splash-join-card__split--hero-pair
     )
     .public-display-splash-join-card__scan {
-    flex: 0 0 min(34cqw, 38vw, 480px);
-    max-width: min(40vw, 520px);
+    flex: 0 0 min(34cqw, 38cqw, 480px);
+    max-width: min(40cqw, 520px);
     min-width: min(260px, 94%);
     justify-content: flex-start;
     align-items: center;
@@ -2708,7 +2726,7 @@ body {
     )
     .public-display-splash-join-card__qr-wrap
     img {
-    max-height: min(76cqh, 72vmin, 70vh, 720px);
+    max-height: min(76cqh, 72cqmin, 70cqh, 720px);
   }
 
   .public-display-splash-join-card__split:not(.public-display-splash-join-card__split--triple):not(
@@ -2721,10 +2739,10 @@ body {
     align-items: center;
     text-align: center;
     border-left: 1px solid rgba(255, 255, 255, 0.12);
-    padding: clamp(8px, 1.45vmin, 18px) clamp(10px, 1.65vmin, 20px) clamp(8px, 1.45vmin, 18px)
-      clamp(10px, 1.65vmin, 20px);
+    padding: clamp(8px, 1.45cqmin, 18px) clamp(10px, 1.65cqmin, 20px) clamp(8px, 1.45cqmin, 18px)
+      clamp(10px, 1.65cqmin, 20px);
     justify-content: space-between;
-    gap: clamp(6px, 1vmin, 14px);
+    gap: clamp(6px, 1cqmin, 14px);
   }
 
   .public-display-splash-join-card__split:not(.public-display-splash-join-card__split--triple):not(
@@ -2732,18 +2750,18 @@ body {
     )
     .public-display-splash-join-card__manual:not(.public-display-splash-join-card__manual--solo)
     .public-display-splash-join-card__eyebrow {
-    font-size: clamp(1.48rem, min(4.3vmin, 3.65vh), 1.98rem);
+    font-size: clamp(1.48rem, min(4.3cqmin, 3.65cqh), 1.98rem);
     align-self: center;
     width: 100%;
   }
 
   .public-display-splash-join-card__manual--solo {
     border-left: none;
-    padding: clamp(8px, 1.2vmin, 16px);
+    padding: clamp(8px, 1.2cqmin, 16px);
     align-items: center;
     text-align: center;
     justify-content: center;
-    gap: clamp(10px, 1.4vmin, 18px);
+    gap: clamp(10px, 1.4cqmin, 18px);
   }
 
   .public-display-splash-join-card__manual .public-display-splash-join-url-scroller {
@@ -2762,9 +2780,9 @@ body {
 @media (min-width: 900px) {
   .public-display-splash-join-card__split--triple {
     display: grid;
-    grid-template-columns: minmax(260px, 30vw) minmax(280px, 1fr) minmax(240px, 28vw);
+    grid-template-columns: minmax(260px, 30cqw) minmax(280px, 1fr) minmax(240px, 28cqw);
     align-items: stretch;
-    gap: clamp(8px, 1.5vmin, 16px);
+    gap: clamp(8px, 1.5cqmin, 16px);
     min-height: 0;
   }
 
@@ -2775,7 +2793,7 @@ body {
   }
 
   .public-display-splash-join-card__split--triple .public-display-splash-join-card__qr-wrap img {
-    max-height: min(72vh, 78vmin, 760px);
+    max-height: min(72cqh, 78cqmin, 760px);
   }
 }
 
@@ -2793,8 +2811,8 @@ body {
 }
 
 .public-display-venue-watermark img {
-  max-width: min(132%, 114vmin);
-  max-height: min(132%, 84vmin);
+  max-width: min(132%, 114cqmin);
+  max-height: min(132%, 84cqmin);
   width: auto;
   height: auto;
   object-fit: contain;
@@ -2809,13 +2827,13 @@ body {
 }
 
 .public-display-venue-title {
-  font-size: clamp(1rem, 2.2vmin, 1.6rem);
+  font-size: clamp(1rem, 2.2cqmin, 1.6rem);
   font-weight: 800;
   color: var(--venue-primary, rgba(240, 245, 255, 0.98));
 }
 
 .public-display-venue-sponsor {
-  font-size: clamp(0.8rem, 1.5vmin, 1.1rem);
+  font-size: clamp(0.8rem, 1.5cqmin, 1.1rem);
   color: var(--venue-accent, rgba(200, 220, 240, 0.9));
 }
 
@@ -4567,7 +4585,7 @@ button.conn-chip.conn-chip-compact {
   height: 100%;
   max-height: 100%;
   width: 100%;
-  max-width: 100vw;
+  max-width: 100cqw;
   background: var(--gradient-bg);
   display: flex;
   flex-direction: column;
@@ -4583,7 +4601,7 @@ button.conn-chip.conn-chip-compact {
   width: 100%;
   height: 100%;
   max-height: 100%;
-  max-width: 100vw;
+  max-width: none;
   overflow: hidden;
 }
 
