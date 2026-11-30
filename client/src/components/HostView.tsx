@@ -117,7 +117,7 @@ import { HostAppleMusicPlaylistLibrary, type AppleMixPlaylistRow } from './HostA
 import { HostAppleMusicPlayer, type AppleHostPlayback, primeAppleMusicHostPlayback } from './HostAppleMusicPlayer';
 import RoundPlanner from './RoundPlanner';
 import { SpotifyExplicitBadge } from './SpotifyExplicitBadge';
-import { cleanSongTitle } from '../utils/songTitleCleaner';
+import { cleanArtistName, cleanSongTitle } from '../utils/songTitleCleaner';
 import { youtubeTrackDisplayFields, youtubeBingoSquareDisplay } from '../utils/youtubeTrackDisplay';
 import {
   buildPrintableBingoPdfBlob,
@@ -426,8 +426,8 @@ function displayArtistFromSyncedSong(song: {
 } | null | undefined): string {
   if (!song) return '';
   const custom = song.customArtistName;
-  if (custom != null && String(custom).trim() !== '') return String(custom);
-  return typeof song.artist === 'string' ? song.artist : '';
+  if (custom != null && String(custom).trim() !== '') return cleanArtistName(String(custom));
+  return typeof song.artist === 'string' ? cleanArtistName(song.artist) : '';
 }
 
 function normalizeSyncedSongForHost(song: any): Song | null {

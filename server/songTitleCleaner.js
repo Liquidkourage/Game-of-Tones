@@ -137,6 +137,26 @@ const TRIM_LEFTOVER_RULES = [
   { source: /\s{2,}/g, target: ' ' },
 ];
 
+/**
+ * Strip tribute-band wording from artist labels for display everywhere in Tempo.
+ * e.g. "Garth Brooks Tribute" → "Garth Brooks", "Garth Brooks Tribute Band" → "Garth Brooks Band"
+ */
+function cleanArtistName(artist) {
+  if (!artist || typeof artist !== 'string') {
+    return artist || '';
+  }
+  const original = artist.trim().replace(/\s+/g, ' ');
+  if (!original) return '';
+
+  let cleaned = original.replace(/\btributes?\b/gi, ' ');
+  cleaned = cleaned.replace(/\s{2,}/g, ' ').trim();
+  cleaned = cleaned.replace(/^[\s,;/\-–—:|]+/, '').replace(/[\s,;/\-–—:|]+$/, '').trim();
+  cleaned = cleaned.replace(/\s{2,}/g, ' ').trim();
+
+  if (cleaned.length < 2) return original;
+  return cleaned;
+}
+
 function cleanSongTitle(title) {
   if (!title || typeof title !== 'string') {
     return title;
@@ -170,4 +190,4 @@ function cleanSongTitle(title) {
   return cleaned;
 }
 
-module.exports = { cleanSongTitle };
+module.exports = { cleanSongTitle, cleanArtistName };

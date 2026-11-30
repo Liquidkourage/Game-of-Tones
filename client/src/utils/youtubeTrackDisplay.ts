@@ -3,7 +3,7 @@
  * Must match server/youtubeTrackDisplayParse.js (keep in sync).
  */
 
-import { cleanSongTitle } from './songTitleCleaner';
+import { cleanArtistName, cleanSongTitle } from './songTitleCleaner';
 
 function preprocessYoutubeVideoTitleLine(rawTitle: string): string {
   let s = String(rawTitle || '').trim();
@@ -458,7 +458,7 @@ export function youtubeBingoSquareDisplay(sq: {
   if (!sq.youtubeMusic || aliased) {
     return {
       title: sq.customSongName || cleanSongTitle(sq.songName || ''),
-      artist: aliased ? sq.customArtistName!.trim() : sq.artistName || '',
+      artist: cleanArtistName(aliased ? sq.customArtistName!.trim() : sq.artistName || ''),
     };
   }
   const ytf = youtubeTrackDisplayFields({
@@ -470,6 +470,6 @@ export function youtubeBingoSquareDisplay(sq: {
   });
   return {
     title: sq.customSongName || cleanSongTitle(ytf.title),
-    artist: ytf.artist,
+    artist: cleanArtistName(ytf.artist || ''),
   };
 }

@@ -178,6 +178,27 @@ const TRIM_LEFTOVER_RULES: FilterRule[] = [
 ];
 
 /**
+ * Strip tribute-band wording from artist labels for display everywhere in Tempo.
+ * e.g. "Garth Brooks Tribute" → "Garth Brooks", "Garth Brooks Tribute Band" → "Garth Brooks Band"
+ */
+export function cleanArtistName(artist: string): string {
+  if (!artist || typeof artist !== 'string') {
+    return artist || '';
+  }
+  const original = artist.trim().replace(/\s+/g, ' ');
+  if (!original) return '';
+
+  let cleaned = original.replace(/\btributes?\b/gi, ' ');
+  cleaned = cleaned.replace(/\s{2,}/g, ' ').trim();
+  cleaned = cleaned.replace(/^[\s,;/\-–—:|]+/, '').replace(/[\s,;/\-–—:|]+$/, '').trim();
+  cleaned = cleaned.replace(/\s{2,}/g, ' ').trim();
+
+  // If stripping left nothing useful, keep the original Spotify label.
+  if (cleaned.length < 2) return original;
+  return cleaned;
+}
+
+/**
  * Cleans a song title by removing technical metadata and non-essential additions
  */
 export function cleanSongTitle(title: string, options: CleanTitleOptions = DEFAULT_OPTIONS): string {
@@ -270,6 +291,7 @@ export function cleanSongObject(song: any, options: CleanTitleOptions = DEFAULT_
     name: cleanSongTitle(song.name, options),
     title: song.title ? cleanSongTitle(song.title, options) : song.title,
     displayName: song.displayName ? cleanSongTitle(song.displayName, options) : song.displayName,
+    artist: song.artist != null ? cleanArtistName(String(song.artist)) : song.artist,
   };
 }
 

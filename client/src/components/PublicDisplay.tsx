@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { API_BASE } from '../config';
 import PlayerAvatar from './PlayerAvatar';
-import { cleanSongTitle } from '../utils/songTitleCleaner';
+import { cleanArtistName, cleanSongTitle } from '../utils/songTitleCleaner';
 import { youtubeBingoSquareDisplay, youtubeTrackDisplayFields } from '../utils/youtubeTrackDisplay';
 import {
   normalizePublicDisplayTitleRevealMode,
@@ -358,8 +358,8 @@ function displayArtistFromSyncedSong(song: {
 } | null | undefined): string {
   if (!song) return '';
   const custom = song.customArtistName;
-  if (custom != null && String(custom).trim() !== '') return String(custom);
-  return typeof song.artist === 'string' ? song.artist : '';
+  if (custom != null && String(custom).trim() !== '') return cleanArtistName(String(custom));
+  return typeof song.artist === 'string' ? cleanArtistName(song.artist) : '';
 }
 
 function normalizeSyncedSongForDisplay(song: any): Song | null {
@@ -3578,7 +3578,9 @@ const PublicDisplay: React.FC = () => {
         setGameState(prev => {
           const resolvedId = sid || prev.currentSong?.id || '';
           const nextName = cleanedHintTitle || prev.currentSong?.name || '';
-          const nextArtist = payload.artistName || prev.currentSong?.artist || '';
+          const nextArtist = cleanArtistName(
+            payload.artistName || prev.currentSong?.artist || '',
+          );
           if (resolvedId && cleanedHintTitle) {
             idMetaRef.current[resolvedId] = {
               name: cleanedHintTitle,
@@ -3598,7 +3600,8 @@ const PublicDisplay: React.FC = () => {
         // Update reveal sequence for wheel of fortune masking (letter-by-letter mode only)
         if (titleRevealModeRef.current === 'letter') {
         try {
-          const { hint, songName, artistName } = payload;
+          const { hint, songName } = payload;
+          const artistName = cleanArtistName(payload.artistName || '');
           const lettersToReveal: string[] = [];
           let revealText = '';
           

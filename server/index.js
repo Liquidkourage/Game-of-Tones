@@ -93,7 +93,7 @@ function canonicalHostBingoPattern(pattern) {
 }
 
 // Song title cleaning — shared with client/src/utils/songTitleCleaner.ts
-const { cleanSongTitle } = require('./songTitleCleaner');
+const { cleanSongTitle, cleanArtistName } = require('./songTitleCleaner');
 
 // Database connection for persistent token storage
 let db = null;
@@ -971,7 +971,10 @@ function deleteSongAliasFromOrgCache(orgId, songId) {
 function songAliasDisplayFields(songId, fallbackName, fallbackArtist, orgId) {
   const alias = getSongAliasForOrg(orgId, songId);
   if (alias) {
-    return { customSongName: alias.title, customArtistName: alias.artist };
+    return {
+      customSongName: alias.title,
+      customArtistName: cleanArtistName(alias.artist || ''),
+    };
   }
   return {
     customSongName: cleanSongTitle(fallbackName || ''),
@@ -983,7 +986,7 @@ function patchSongAliasOnAllCards(orgId, songId, title, artist) {
   const touchSquare = (sq) => {
     if (sq && sq.songId === songId) {
       sq.customSongName = title;
-      sq.customArtistName = artist;
+      sq.customArtistName = cleanArtistName(artist || '');
     }
   };
   for (const room of rooms.values()) {
@@ -2893,6 +2896,7 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
   const mapTracks = (rows) =>
     (Array.isArray(rows) ? rows : []).map((t) => ({
       ...t,
+      artist: cleanArtistName(t?.artist || ''),
       sourcePlaylistId: playlistId,
       sourcePlaylistName: playlistInfo?.name || t.sourcePlaylistName || 'Unknown Playlist',
     }));
@@ -4800,7 +4804,7 @@ function buildSongPlayingPayload(room, song, currentIndex) {
     songId: song.id,
     songName: song.name,
     ...songAliasDisplayFields(song.id, song.name, song.artist, room.dbOrganizationId ?? null),
-    artistName: song.artist,
+    artistName: cleanArtistName(song.artist || ''),
     ...(requestedBy ? { requestedBy } : {}),
     explicit: song.explicit === true,
     snippetLength: room.snippetLength,
@@ -10977,11 +10981,15 @@ io.on('connection', (socket) => {
         hint
       };
       if (hint === 'artist') {
-        payload = { ...payload, artistName: song.artist };
+        payload = { ...payload, artistName: cleanArtistName(song.artist || '') };
       } else if (hint === 'title') {
         payload = { ...payload, songName: song.name };
       } else {
-        payload = { ...payload, songName: song.name, artistName: song.artist };
+        payload = {
+          ...payload,
+          songName: song.name,
+          artistName: cleanArtistName(song.artist || ''),
+        };
       }
       // Call identity: host/display always; players only when host opts in (revealToPlayers).
       if (payload.revealToPlayers) {
@@ -12746,7 +12754,7 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
               songId: song.id,
               songName: song.name,
               ...songAliasDisplayFields(song.id, song.name, song.artist, room.dbOrganizationId ?? null),
-              artistName: song.artist,
+              artistName: cleanArtistName(song.artist || ''),
               youtubeMusic: song.youtubeMusic === true,
               appleMusic: song.appleMusic === true,
               ...bingoSquareOriginPlaylistFields(song),
@@ -13068,7 +13076,7 @@ function buildPrintableCardFromChosen(chosen25, useFreeSpace, index, orgId) {
         songId: s.id,
         songName: s.name,
         ...songAliasDisplayFields(s.id, s.name, s.artist, orgId ?? null),
-        artistName: s.artist || '',
+        artistName: cleanArtistName(s.artist || ''),
         youtubeMusic: s.youtubeMusic === true,
             appleMusic: s.appleMusic === true,
         ...bingoSquareOriginPlaylistFields(s),
@@ -13679,7 +13687,7 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
           songId: s.id,
           songName: s.name,
           ...songAliasDisplayFields(s.id, s.name, s.artist, room.dbOrganizationId ?? null),
-          artistName: s.artist,
+          artistName: cleanArtistName(s.artist || ''),
           youtubeMusic: s.youtubeMusic === true,
             appleMusic: s.appleMusic === true,
           ...bingoSquareOriginPlaylistFields(s),

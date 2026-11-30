@@ -1,4 +1,4 @@
-import { cleanSongTitle } from './songTitleCleaner';
+import { cleanArtistName, cleanSongTitle } from './songTitleCleaner';
 
 export type SongAlias = { title: string; artist: string };
 export type SongAliases = Record<string, SongAlias>;
@@ -24,8 +24,8 @@ export function displayArtistForSong(
   aliases: SongAliases,
 ): string {
   const a = aliases[songId];
-  if (a?.artist?.trim()) return a.artist.trim();
-  return String(fallbackArtist || '').trim();
+  if (a?.artist?.trim()) return cleanArtistName(a.artist.trim());
+  return cleanArtistName(String(fallbackArtist || '').trim());
 }
 
 export function patchSquaresWithAlias<T extends { songId: string; customSongName?: string; customArtistName?: string; songName?: string }>(

@@ -3,6 +3,7 @@ const https = require('https');
 const pl = require('./spotifyPipelineLog');
 const showLog = require('./showLog');
 const webApi = require('./spotifyWebApiMeter');
+const { cleanArtistName } = require('./songTitleCleaner');
 
 /**
  * Web API base URL and path shapes follow the official OpenAPI schema:
@@ -328,13 +329,13 @@ function trackArtistLabelFromSpotifyObject(tr) {
   const episodeLike =
     tr.type === 'episode' ||
     (typeof tr.uri === 'string' && tr.uri.includes(':episode:'));
+  let label = 'Unknown Artist';
   if (Array.isArray(tr.artists) && tr.artists.length > 0) {
-    return tr.artists.map((a) => (a && a.name ? String(a.name) : '')).filter(Boolean).join(', ');
+    label = tr.artists.map((a) => (a && a.name ? String(a.name) : '')).filter(Boolean).join(', ');
+  } else if (episodeLike && tr.show && typeof tr.show.name === 'string') {
+    label = tr.show.name;
   }
-  if (episodeLike && tr.show && typeof tr.show.name === 'string') {
-    return tr.show.name;
-  }
-  return 'Unknown Artist';
+  return cleanArtistName(label) || label;
 }
 
 function hostSongFromSpotifyTrackObject(tr, playlistId, playlistInfo) {
@@ -2234,7 +2235,9 @@ class SpotifyService {
         return {
           id: response.body.item.id,
           name: response.body.item.name,
-          artist: response.body.item.artists.map(artist => artist.name).join(', '),
+          artist: cleanArtistName(
+            response.body.item.artists.map((artist) => artist.name).join(', '),
+          ),
           album: response.body.item.album.name,
           duration: response.body.item.duration_ms,
           progress: response.body.progress_ms,
@@ -2300,7 +2303,7 @@ class SpotifyService {
       return response.body.tracks.items.map(track => ({
         id: track.id,
         name: track.name,
-        artist: track.artists.map(a => a.name).join(', '),
+        artist: cleanArtistName(track.artists.map((a) => a.name).join(', ')),
         album: track.album?.name,
         // Album id lets Requests/Leftovers meta-rounds play via context_uri when sourcePlaylistId is virtual (__requests__).
         albumId:

@@ -11,6 +11,7 @@
 const { OAuth2Client } = require('google-auth-library');
 const hostAuth = require('./hostAuth');
 const { parseYoutubeVideoTitleForDisplay } = require('./youtubeTrackDisplayParse');
+const { cleanArtistName } = require('./songTitleCleaner');
 
 const SCOPES = ['https://www.googleapis.com/auth/youtube.readonly'];
 
@@ -230,7 +231,7 @@ async function listPlaylistItems(hostUserId, playlistId, options = {}) {
       tracks.push({
         id: vid,
         name: displayName,
-        artist: displayArtist,
+        artist: cleanArtistName(displayArtist),
         /** Full Data API `snippet.title` — used for finalize reconciliation + cache keys (not for channel name). */
         youtubeRawTitle: rawTitle,
         youtubeMusic: true,
