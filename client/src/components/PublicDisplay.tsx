@@ -4502,11 +4502,58 @@ const PublicDisplay: React.FC = () => {
     };
   };
 
-  /** Call-# corner chip removed from public display. */
-  const renderCallNumberOverlay = (_callNum: number | '', _fullCard: boolean): React.ReactNode =>
-    null;
+  /** Songs in this round, for the quiet "/ 75" on a called card. 0 when the pool is not loaded. */
+  const venueRoundSongTotal = (): number => {
+    if (columnCallListLayout) {
+      const cols = authoritativeFiveBy15Columns(fiveBy15Columns, fiveBy15ColumnsRef.current);
+      if (cols && cols.length) {
+        const n = new Set(cols.flat().filter(Boolean)).size;
+        if (n > 0) return n;
+      }
+    }
+    const pool = oneBy75IdsRef.current;
+    if (Array.isArray(pool) && pool.length > 0) return pool.length;
+    return 0;
+  };
 
-  /** Corner notches removed with the call-# chip — text uses full card width. */
+  /**
+   * Call number as a bingo ball in the top-left, plus a quiet round total.
+   * Both are absolute overlays: they do not pad, notch, or reflow the title.
+   */
+  const renderCallNumberOverlay = (
+    callNum: number | '',
+    _fullCard: boolean,
+    rowPx: number,
+  ): React.ReactNode => {
+    if (typeof callNum !== 'number' || !Number.isFinite(callNum) || callNum <= 0) return null;
+    const total = venueRoundSongTotal();
+    const showTotal = total > 1;
+    const digitPx = rowPx > 0 ? Math.max(16, Math.round(rowPx * 0.46)) : 0;
+    return (
+      <>
+        <span
+          className="call-num-ball"
+          style={
+            digitPx > 0
+              ? ({ '--call-num-digit': `${digitPx}px` } as React.CSSProperties)
+              : undefined
+          }
+          aria-label={showTotal ? `Call ${callNum} of ${total}` : `Call ${callNum}`}
+        >
+          <span className="call-num-ball__digit" aria-hidden="true">
+            {callNum}
+          </span>
+        </span>
+        {showTotal ? (
+          <span className="call-num-of" aria-hidden="true">
+            / {total}
+          </span>
+        ) : null}
+      </>
+    );
+  };
+
+  /** No reserved corner. The ball overlaps the title instead of pushing it. */
   const renderCallCardCornerNotches = (_callNum: number | ''): React.ReactNode => null;
 
   const renderCallSongLines = (
@@ -4609,7 +4656,7 @@ const PublicDisplay: React.FC = () => {
           overflow: uncapThisCard ? 'visible' : 'hidden',
         }}
       >
-        {renderCallNumberOverlay(callNum, isFullCardPattern)}
+        {renderCallNumberOverlay(callNum, isFullCardPattern, rowPx)}
         <CallSongInfoFitBox
           songId={songId}
           onOverflow={reportCallCardOverflow}
