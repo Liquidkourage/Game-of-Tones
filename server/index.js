@@ -7264,7 +7264,14 @@ io.on('connection', (socket) => {
       const room = rooms.get(roomId);
       const player = room?.players?.get(socket.id);
       const isHost = !!room && (socket.id === room.host || player?.isHost);
-      const status = data.status === 'approved' ? 'approved' : data.status === 'rejected' ? 'rejected' : '';
+      const status =
+        data.status === 'approved'
+          ? 'approved'
+          : data.status === 'rejected'
+            ? 'rejected'
+            : data.status === 'pending'
+              ? 'pending'
+              : '';
       if (!room || !isHost || !status || typeof data.requestId !== 'string') {
         reply({ ok: false });
         return;
@@ -7272,6 +7279,12 @@ io.on('connection', (socket) => {
       const requests = Array.isArray(room.songRequests) ? room.songRequests : [];
       const index = requests.findIndex((entry) => entry?.id === data.requestId);
       if (index < 0) {
+        reply({ ok: false });
+        return;
+      }
+      const existing = requests[index];
+      // Reopen only from rejected → pending (host Try again).
+      if (status === 'pending' && existing?.status !== 'rejected') {
         reply({ ok: false });
         return;
       }
@@ -7304,12 +7317,24 @@ io.on('connection', (socket) => {
           ...(albumId ? { albumId, spotifyContextAlbumId: albumId } : {}),
         };
       }
+      const titlePatch =
+        typeof data.title === 'string' ? data.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+      const artistPatch =
+        typeof data.artist === 'string' ? data.artist.replace(/\s+/g, ' ').trim().slice(0, 120) : null;
       const updated = {
-        ...requests[index],
+        ...existing,
         status,
         moderatedAt: Date.now(),
-        ...(resolvedSong ? { resolvedSong } : {}),
+        ...(titlePatch ? { title: titlePatch } : {}),
+        ...(artistPatch != null ? { artist: artistPatch } : {}),
+        ...(status === 'approved' && resolvedSong ? { resolvedSong } : {}),
+        ...(status === 'pending' || status === 'rejected'
+          ? { resolvedSong: undefined }
+          : {}),
       };
+      if (status === 'pending' || status === 'rejected') {
+        delete updated.resolvedSong;
+      }
       room.songRequests = requests.map((entry, i) => (i === index ? updated : entry));
       persistRoomSongRequests(room);
       archiveSongRequest(room, updated);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Inbox, Trash2 } from 'lucide-react';
 import PlayerAvatar from '../PlayerAvatar';
 
@@ -26,16 +26,32 @@ export type HostRequestTrackPicker = {
   }>;
 };
 
+export type HostRequestSearchQuery = {
+  title: string;
+  artist: string;
+};
+
 type HostRequestsPanelProps = {
   requests: HostSongRequestRow[];
-  approvedCount: number;
+  /** Unique resolved Spotify tracks in the virtual Requests pool. */
+  poolTrackCount: number;
+  /** Count of approved request rows (can exceed pool when duplicates). */
+  approvalCount: number;
   pendingCount: number;
   busyRequestId: string | null;
+  /** True while Spotify search is in flight for this request id. */
+  searchingRequestId: string | null;
   trackPicker: HostRequestTrackPicker | null;
   maxSongRequestsPerPlayer: number;
+  /** Live round — mid-show approvals do not enter the current call pool. */
+  isLiveRound: boolean;
   onMaxSongRequestsPerPlayerChange: (next: number) => void;
   onHostAddRequest: (title: string, artist: string) => void | Promise<void>;
-  onModerate: (request: HostSongRequestRow, status: 'approved' | 'rejected') => void;
+  onModerate: (
+    request: HostSongRequestRow,
+    status: 'approved' | 'rejected',
+    searchQuery?: HostRequestSearchQuery,
+  ) => void;
   onConfirmTrack: (
     request: HostSongRequestRow,
     track: {
@@ -48,23 +64,32 @@ type HostRequestsPanelProps = {
     },
   ) => void;
   onCancelTrackPicker: () => void;
+  onSearchAgain: (request: HostSongRequestRow, searchQuery: HostRequestSearchQuery) => void;
+  onReopen: (request: HostSongRequestRow) => void;
   onRemove: (request: HostSongRequestRow) => void;
   onClearAll: () => void;
   onGoToRounds: () => void;
 };
 
+type MatchDraft = { title: string; artist: string };
+
 const HostRequestsPanel: React.FC<HostRequestsPanelProps> = ({
   requests,
-  approvedCount,
+  poolTrackCount,
+  approvalCount,
   pendingCount,
   busyRequestId,
+  searchingRequestId,
   trackPicker,
   maxSongRequestsPerPlayer,
+  isLiveRound,
   onMaxSongRequestsPerPlayerChange,
   onHostAddRequest,
   onModerate,
   onConfirmTrack,
   onCancelTrackPicker,
+  onSearchAgain,
+  onReopen,
   onRemove,
   onClearAll,
   onGoToRounds,
@@ -78,6 +103,44 @@ const HostRequestsPanel: React.FC<HostRequestsPanelProps> = ({
   const [hostTitle, setHostTitle] = useState('');
   const [hostArtist, setHostArtist] = useState('');
   const [hostAddBusy, setHostAddBusy] = useState(false);
+  const [matchDrafts, setMatchDrafts] = useState<Record<string, MatchDraft>>({});
+
+  useEffect(() => {
+    setMatchDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const r of requests) {
+        if (r.status !== 'pending') {
+          if (next[r.id]) {
+            delete next[r.id];
+            changed = true;
+          }
+          continue;
+        }
+        if (!next[r.id]) {
+          next[r.id] = { title: r.title, artist: r.artist || '' };
+          changed = true;
+        }
+      }
+      for (const id of Object.keys(next)) {
+        if (!requests.some((r) => r.id === id && r.status === 'pending')) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [requests]);
+
+  const draftFor = (request: HostSongRequestRow): MatchDraft =>
+    matchDrafts[request.id] || { title: request.title, artist: request.artist || '' };
+
+  const setDraft = (requestId: string, patch: Partial<MatchDraft>) => {
+    setMatchDrafts((prev) => {
+      const base = prev[requestId] || { title: '', artist: '' };
+      return { ...prev, [requestId]: { ...base, ...patch } };
+    });
+  };
 
   const submitHostRequest = async () => {
     const title = hostTitle.trim();
@@ -107,12 +170,30 @@ const HostRequestsPanel: React.FC<HostRequestsPanelProps> = ({
           ) : null}
         </div>
         <p className="host-requests-workspace__blurb">
-          Pending items are in the queue. Approved / rejected stay under Done (collapsed). Approve adds
-          to the virtual Requests pool — assign that pool on the Rounds tab for a Requests round.
+          Pending items are in the queue. Approve matches a Spotify track into the virtual Requests
+          pool — assign that pool on the Rounds tab for a Requests round.
+          {isLiveRound ? (
+            <>
+              {' '}
+              <strong>
+                Live round: approvals wait for the next Requests round — they do not enter the current
+                call pool.
+              </strong>
+            </>
+          ) : (
+            <> During a live round, approvals wait for the next Requests round; they do not enter the current call pool.</>
+          )}
+        </p>
+        <p className="host-requests-workspace__blurb host-requests-workspace__blurb--hints">
+          <strong>Reject</strong> keeps history and frees the player&apos;s slot · <strong>Remove</strong>{' '}
+          deletes the row · <strong>Clear all</strong> empties the queue and Requests pool
         </p>
         <div className="host-requests-workspace__stats">
           <span>
-            <strong>{approvedCount}</strong> approved
+            <strong>{poolTrackCount}</strong> in Requests pool
+          </span>
+          <span>
+            <strong>{approvalCount}</strong> approval{approvalCount === 1 ? '' : 's'}
           </span>
           <span>
             <strong>{pendingCount}</strong> pending
@@ -171,75 +252,127 @@ const HostRequestsPanel: React.FC<HostRequestsPanelProps> = ({
       <section className="host-glass-panel host-requests-workspace__queue" aria-label="Requests needing action">
         {actionable.length === 0 ? (
           <p className="host-requests-workspace__empty">
-            Nothing waiting. Approved count is above; new player (or host) submissions appear here.
+            Nothing waiting. Pool and approval counts are above; new player (or host) submissions appear
+            here.
           </p>
         ) : (
           <ul className="host-requests-workspace__list">
-            {actionable.map((request) => (
-              <li key={request.id} className="host-requests-workspace__row">
-                <div className="host-requests-workspace__meta">
-                  <strong>{request.title}</strong>
-                  {request.artist ? <span>— {request.artist}</span> : null}
-                  <span
-                    className="host-requests-workspace__from"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                  >
-                    from <PlayerAvatar avatar={request.avatar} name={request.playerName} size="sm" />
-                    {request.playerName}
-                    {request.fromHost ? ' (host)' : ''}
-                  </span>
-                </div>
-                <div className="host-requests-workspace__actions">
-                  <button
-                    type="button"
-                    className="host-playlist-quick-add"
-                    disabled={busyRequestId === request.id}
-                    onClick={() => onModerate(request, 'approved')}
-                  >
-                    Find &amp; approve
-                  </button>
-                  <button
-                    type="button"
-                    className="host-playlist-quick-add"
-                    disabled={busyRequestId === request.id}
-                    onClick={() => onModerate(request, 'rejected')}
-                  >
-                    Reject
-                  </button>
-                  <button
-                    type="button"
-                    className="host-requests-workspace__remove"
-                    disabled={busyRequestId === request.id}
-                    title="Remove this request"
-                    aria-label={`Remove request ${request.title}`}
-                    onClick={() => onRemove(request)}
-                  >
-                    <Trash2 aria-hidden />
-                    Remove
-                  </button>
-                </div>
-                {trackPicker?.requestId === request.id ? (
-                  <div className="host-requests-workspace__picker">
-                    <span className="host-requests-workspace__picker-label">Pick the Spotify track:</span>
-                    {trackPicker.tracks.map((track) => (
-                      <button
-                        key={track.id}
-                        type="button"
-                        className="host-playlist-quick-add"
-                        disabled={busyRequestId === request.id}
-                        onClick={() => onConfirmTrack(request, track)}
-                      >
-                        <strong>{track.name}</strong>
-                        <span> — {track.artist}</span>
-                      </button>
-                    ))}
-                    <button type="button" className="host-playlist-quick-add" onClick={onCancelTrackPicker}>
-                      Cancel match
+            {actionable.map((request) => {
+              const draft = draftFor(request);
+              const busy = busyRequestId === request.id;
+              const searching = searchingRequestId === request.id;
+              return (
+                <li key={request.id} className="host-requests-workspace__row">
+                  <div className="host-requests-workspace__meta">
+                    <strong>{request.title}</strong>
+                    {request.artist ? <span>— {request.artist}</span> : null}
+                    <span
+                      className="host-requests-workspace__from"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      from <PlayerAvatar avatar={request.avatar} name={request.playerName} size="sm" />
+                      {request.playerName}
+                      {request.fromHost ? ' (host)' : ''}
+                    </span>
+                  </div>
+                  <div className="host-requests-workspace__match-edit" aria-label="Spotify match query">
+                    <label>
+                      <span>Match title</span>
+                      <input
+                        type="text"
+                        value={draft.title}
+                        maxLength={120}
+                        disabled={busy}
+                        onChange={(e) => setDraft(request.id, { title: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      <span>Match artist</span>
+                      <input
+                        type="text"
+                        value={draft.artist}
+                        maxLength={120}
+                        disabled={busy}
+                        placeholder="Optional"
+                        onChange={(e) => setDraft(request.id, { artist: e.target.value })}
+                      />
+                    </label>
+                  </div>
+                  <div className="host-requests-workspace__actions">
+                    <button
+                      type="button"
+                      className="host-playlist-quick-add"
+                      disabled={busy || !draft.title.trim()}
+                      onClick={() =>
+                        onModerate(request, 'approved', {
+                          title: draft.title.trim(),
+                          artist: draft.artist.trim(),
+                        })
+                      }
+                    >
+                      {searching ? 'Searching…' : 'Find & approve'}
+                    </button>
+                    <button
+                      type="button"
+                      className="host-playlist-quick-add"
+                      disabled={busy}
+                      onClick={() => onModerate(request, 'rejected')}
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      className="host-requests-workspace__remove"
+                      disabled={busy}
+                      title="Remove this request"
+                      aria-label={`Remove request ${request.title}`}
+                      onClick={() => onRemove(request)}
+                    >
+                      <Trash2 aria-hidden />
+                      Remove
                     </button>
                   </div>
-                ) : null}
-              </li>
-            ))}
+                  {trackPicker?.requestId === request.id ? (
+                    <div className="host-requests-workspace__picker">
+                      <span className="host-requests-workspace__picker-label">Pick the Spotify track:</span>
+                      {trackPicker.tracks.map((track) => (
+                        <button
+                          key={track.id}
+                          type="button"
+                          className="host-playlist-quick-add"
+                          disabled={busy}
+                          onClick={() => onConfirmTrack(request, track)}
+                        >
+                          <strong>{track.name}</strong>
+                          <span> — {track.artist}</span>
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="host-playlist-quick-add"
+                        disabled={busy || !draft.title.trim()}
+                        onClick={() =>
+                          onSearchAgain(request, {
+                            title: draft.title.trim(),
+                            artist: draft.artist.trim(),
+                          })
+                        }
+                      >
+                        {searching ? 'Searching…' : 'Search again'}
+                      </button>
+                      <button
+                        type="button"
+                        className="host-playlist-quick-add"
+                        disabled={busy}
+                        onClick={onCancelTrackPicker}
+                      >
+                        Cancel match
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -278,6 +411,16 @@ const HostRequestsPanel: React.FC<HostRequestsPanelProps> = ({
                         ? `Approved${request.resolvedSong ? ` as ${request.resolvedSong.name}` : ''}`
                         : 'Rejected'}
                     </span>
+                    {request.status === 'rejected' ? (
+                      <button
+                        type="button"
+                        className="host-playlist-quick-add"
+                        disabled={busyRequestId === request.id}
+                        onClick={() => onReopen(request)}
+                      >
+                        Try again
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="host-requests-workspace__remove"

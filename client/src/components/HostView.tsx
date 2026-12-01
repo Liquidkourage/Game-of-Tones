@@ -2191,6 +2191,8 @@ const HostView: React.FC = () => {
   const [songRequests, setSongRequests] = useState<SongRequestEntry[]>([]);
   const [maxSongRequestsPerPlayer, setMaxSongRequestsPerPlayer] = useState(5);
   const [requestModerationBusyId, setRequestModerationBusyId] = useState<string | null>(null);
+  /** Set only while Spotify search runs for Find & approve / Search again. */
+  const [requestSearchingId, setRequestSearchingId] = useState<string | null>(null);
   /** Spotify matches for a pending request — host picks when search returns more than one. */
   const [requestTrackPicker, setRequestTrackPicker] = useState<{
     requestId: string;
@@ -9476,14 +9478,22 @@ const HostView: React.FC = () => {
   const emitModerateSongRequest = useCallback(
     async (
       request: SongRequestEntry,
-      status: 'approved' | 'rejected',
+      status: 'approved' | 'rejected' | 'pending',
       resolvedSong?: Song,
+      titleArtist?: { title?: string; artist?: string },
     ) => {
       if (!socket || !roomId) throw new Error('Not connected');
       await new Promise<void>((resolve, reject) => {
         socket.emit(
           'moderate-song-request',
-          { roomId, requestId: request.id, status, resolvedSong },
+          {
+            roomId,
+            requestId: request.id,
+            status,
+            resolvedSong,
+            ...(typeof titleArtist?.title === 'string' ? { title: titleArtist.title } : {}),
+            ...(typeof titleArtist?.artist === 'string' ? { artist: titleArtist.artist } : {}),
+          },
           (result: { ok?: boolean } | undefined) =>
             result?.ok ? resolve() : reject(new Error('Request moderation failed')),
         );
@@ -9531,11 +9541,46 @@ const HostView: React.FC = () => {
     return `Spotify search failed (HTTP ${response.status}).`;
   };
 
+  const searchSongRequestTracks = useCallback(
+    async (request: SongRequestEntry, searchQuery?: { title: string; artist: string }) => {
+      const title = (searchQuery?.title ?? request.title).trim();
+      const artist = (searchQuery?.artist ?? request.artist ?? '').trim();
+      const query = [title, artist].filter(Boolean).join(' ');
+      // purpose=song_request bypasses the mid-show library lock (still paced / quarantine-aware).
+      const response = await hostFetch(
+        `${API_BASE || ''}/api/spotify/search-tracks?q=${encodeURIComponent(query)}&limit=5&purpose=song_request`,
+        { cache: 'no-store' },
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        showToast(explainSongRequestSearchFailure(response, data), 'warn');
+        return null;
+      }
+      const tracks = Array.isArray(data?.tracks)
+        ? data.tracks.filter(
+            (t: any) =>
+              t &&
+              typeof t.id === 'string' &&
+              typeof t.name === 'string' &&
+              typeof t.artist === 'string',
+          )
+        : [];
+      return { tracks, title, artist };
+    },
+    [showToast],
+  );
+
   const moderateSongRequest = useCallback(
-    async (request: SongRequestEntry, status: 'approved' | 'rejected') => {
+    async (
+      request: SongRequestEntry,
+      status: 'approved' | 'rejected',
+      searchQuery?: { title: string; artist: string },
+    ) => {
       if (!socket || !roomId || requestModerationBusyId) return;
       setRequestModerationBusyId(request.id);
-      setRequestTrackPicker((prev) => (prev?.requestId === request.id ? null : prev));
+      if (status !== 'approved') {
+        setRequestTrackPicker((prev) => (prev?.requestId === request.id ? null : prev));
+      }
       try {
         if (status === 'rejected') {
           await emitModerateSongRequest(request, 'rejected');
@@ -9548,30 +9593,14 @@ const HostView: React.FC = () => {
           return;
         }
 
-        const query = [request.title, request.artist].filter(Boolean).join(' ');
-        // purpose=song_request bypasses the mid-show library lock (still paced / quarantine-aware).
-        const response = await hostFetch(
-          `${API_BASE || ''}/api/spotify/search-tracks?q=${encodeURIComponent(query)}&limit=5&purpose=song_request`,
-          { cache: 'no-store' },
-        );
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          showToast(explainSongRequestSearchFailure(response, data), 'warn');
-          return;
-        }
+        setRequestSearchingId(request.id);
+        const found = await searchSongRequestTracks(request, searchQuery);
+        if (!found) return;
 
-        const tracks = Array.isArray(data?.tracks)
-          ? data.tracks.filter(
-              (t: any) =>
-                t &&
-                typeof t.id === 'string' &&
-                typeof t.name === 'string' &&
-                typeof t.artist === 'string',
-            )
-          : [];
+        const { tracks, title, artist } = found;
         if (tracks.length === 0) {
           showToast(
-            `No Spotify match found for “${request.title}”. Try editing the title/artist on the player side, or reject.`,
+            `No Spotify match for “${title}”. Edit the match title/artist above and search again, or reject.`,
             'warn',
           );
           return;
@@ -9579,17 +9608,19 @@ const HostView: React.FC = () => {
 
         if (tracks.length > 1) {
           setRequestTrackPicker({ requestId: request.id, tracks });
-          showToast(`Pick the Spotify track for “${request.title}”.`, 'info');
+          showToast(`Pick the Spotify track for “${title}”.`, 'info');
           return;
         }
 
         const resolvedSong = songFromSearchHit(tracks[0]);
-        await emitModerateSongRequest(request, 'approved', resolvedSong);
+        await emitModerateSongRequest(request, 'approved', resolvedSong, { title, artist });
+        setRequestTrackPicker(null);
         showToast(`Approved “${resolvedSong.name}” for Requests.`, 'success');
       } catch (error) {
         console.error('Song request moderation failed:', error);
         showToast('Could not update that request. Try again.', 'error');
       } finally {
+        setRequestSearchingId(null);
         setRequestModerationBusyId(null);
       }
     },
@@ -9600,7 +9631,74 @@ const HostView: React.FC = () => {
       isSpotifyConnected,
       showToast,
       emitModerateSongRequest,
+      searchSongRequestTracks,
     ],
+  );
+
+  const searchAgainSongRequest = useCallback(
+    async (request: SongRequestEntry, searchQuery: { title: string; artist: string }) => {
+      if (!socket || !roomId || requestModerationBusyId) return;
+      if (!isSpotifyConnected) {
+        showToast('Connect Spotify before searching.', 'warn');
+        return;
+      }
+      setRequestModerationBusyId(request.id);
+      setRequestSearchingId(request.id);
+      try {
+        const found = await searchSongRequestTracks(request, searchQuery);
+        if (!found) return;
+        const { tracks, title } = found;
+        if (tracks.length === 0) {
+          showToast(
+            `No Spotify match for “${title}”. Edit the match fields and try Search again.`,
+            'warn',
+          );
+          return;
+        }
+        if (tracks.length === 1) {
+          const resolvedSong = songFromSearchHit(tracks[0]);
+          await emitModerateSongRequest(request, 'approved', resolvedSong, searchQuery);
+          setRequestTrackPicker(null);
+          showToast(`Approved “${resolvedSong.name}” for Requests.`, 'success');
+          return;
+        }
+        setRequestTrackPicker({ requestId: request.id, tracks });
+        showToast(`Pick the Spotify track for “${title}”.`, 'info');
+      } catch (error) {
+        console.error('Song request search again failed:', error);
+        showToast('Could not search Spotify. Try again.', 'error');
+      } finally {
+        setRequestSearchingId(null);
+        setRequestModerationBusyId(null);
+      }
+    },
+    [
+      socket,
+      roomId,
+      requestModerationBusyId,
+      isSpotifyConnected,
+      showToast,
+      searchSongRequestTracks,
+      emitModerateSongRequest,
+    ],
+  );
+
+  const reopenSongRequest = useCallback(
+    async (request: SongRequestEntry) => {
+      if (!socket || !roomId || requestModerationBusyId) return;
+      if (request.status !== 'rejected') return;
+      setRequestModerationBusyId(request.id);
+      try {
+        await emitModerateSongRequest(request, 'pending');
+        showToast(`“${request.title}” is back in the queue.`, 'info');
+      } catch (error) {
+        console.error('Song request reopen failed:', error);
+        showToast('Could not reopen that request. Try again.', 'error');
+      } finally {
+        setRequestModerationBusyId(null);
+      }
+    },
+    [socket, roomId, requestModerationBusyId, emitModerateSongRequest, showToast],
   );
 
   const confirmSongRequestTrack = useCallback(
@@ -16340,16 +16438,25 @@ const HostView: React.FC = () => {
               <div data-host-tutorial="requests">
                 <HostRequestsPanel
                   requests={songRequests}
-                  approvedCount={requestPoolSongs.length}
+                  poolTrackCount={requestPoolSongs.length}
+                  approvalCount={songRequests.filter((r) => r.status === 'approved').length}
                   pendingCount={songRequests.filter((r) => r.status === 'pending').length}
                   busyRequestId={requestModerationBusyId}
+                  searchingRequestId={requestSearchingId}
                   trackPicker={requestTrackPicker}
                   maxSongRequestsPerPlayer={maxSongRequestsPerPlayer}
+                  isLiveRound={gameState === 'playing'}
                   onMaxSongRequestsPerPlayerChange={updateMaxSongRequestsPerPlayer}
                   onHostAddRequest={hostAddSongRequest}
-                  onModerate={(request, status) => void moderateSongRequest(request, status)}
+                  onModerate={(request, status, searchQuery) =>
+                    void moderateSongRequest(request, status, searchQuery)
+                  }
                   onConfirmTrack={(request, track) => void confirmSongRequestTrack(request, track)}
                   onCancelTrackPicker={() => setRequestTrackPicker(null)}
+                  onSearchAgain={(request, searchQuery) =>
+                    void searchAgainSongRequest(request, searchQuery)
+                  }
+                  onReopen={(request) => void reopenSongRequest(request)}
                   onRemove={(request) => void removeSongRequest(request)}
                   onClearAll={clearAllSongRequests}
                   onGoToRounds={() => onHostGlassNav('rounds')}

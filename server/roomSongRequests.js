@@ -61,12 +61,17 @@ function sanitizeSongRequestEntry(raw) {
     typeof raw.clientId === 'string' && raw.clientId.trim()
       ? raw.clientId.trim().slice(0, 128)
       : undefined;
+  const avatar =
+    typeof raw.avatar === 'string' && raw.avatar.trim()
+      ? raw.avatar.trim().slice(0, 64)
+      : undefined;
   return {
     id,
     playerName:
       typeof raw.playerName === 'string' && raw.playerName.trim()
         ? raw.playerName.trim().slice(0, 120)
         : 'Player',
+    ...(avatar ? { avatar } : {}),
     title,
     artist:
       typeof raw.artist === 'string' ? raw.artist.replace(/\s+/g, ' ').trim().slice(0, 120) : '',

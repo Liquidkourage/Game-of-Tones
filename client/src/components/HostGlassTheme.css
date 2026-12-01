@@ -1952,6 +1952,40 @@
   color: rgba(255, 255, 255, 0.7);
 }
 
+.host-glass-theme .host-requests-workspace__blurb--hints {
+  margin-top: -4px;
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.host-glass-theme .host-requests-workspace__match-edit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.host-glass-theme .host-requests-workspace__match-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 140px;
+  min-width: 120px;
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.host-glass-theme .host-requests-workspace__match-edit input {
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  padding: 7px 10px;
+  font-size: 0.88rem;
+}
+
 .host-glass-theme .host-requests-workspace__stats {
   display: flex;
   flex-wrap: wrap;
