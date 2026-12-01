@@ -5932,8 +5932,9 @@ button.conn-chip.conn-chip-compact {
   --player-v2-stage-gap: clamp(2px, 0.6vmin, 6px);
   --player-nav-bottom: 0px;
   --player-app-header-offset: 32px;
-  --player-v2-title-size: clamp(16px, 6.3cqi, 23px);
-  --player-v2-artist-size: clamp(12px, 4.8cqi, 15px);
+  /* Max tracks large desktop cells (e.g. Twitch + player side-by-side); phones stay cqi-led. */
+  --player-v2-title-size: clamp(16px, 7.2cqi, 34px);
+  --player-v2-artist-size: clamp(12px, 5.4cqi, 22px);
   --player-v2-card-width: 95vw;
   --player-v2-card-height: 80vh;
   padding-bottom: 0;
@@ -6746,8 +6747,8 @@ button.conn-chip.conn-chip-compact {
 
 @media (max-width: 480px) {
   .player-container--v2:not(.player-container--compact-cells) {
-    --player-v2-title-size: clamp(14px, 5.8cqi, 20px);
-    --player-v2-artist-size: clamp(11px, 4.5cqi, 14px);
+    --player-v2-title-size: clamp(14px, 5.8cqi, 22px);
+    --player-v2-artist-size: clamp(11px, 4.5cqi, 15px);
   }
 }
 

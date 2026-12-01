@@ -1725,7 +1725,9 @@ const PlayerView: React.FC = () => {
 
     /** Title leads. Artist uses its own scale (not × titleScale); hierarchy enforced after fit. */
     const titleOnlyCells = !showArtists;
-    const TITLE_SCALE_MAX = titleOnlyCells ? 1.08 : 1.16;
+    // Ceiling must be high enough that large desktop cells (wide pane) can fill;
+    // CSS --player-v2-*-size maxes already keep phones from blowing up.
+    const TITLE_SCALE_MAX = titleOnlyCells ? 1.22 : 1.42;
     const TITLE_SCALE_PREFERRED_MIN = titleOnlyCells ? 0.7 : 0.88;
     const TITLE_SCALE_ABSOLUTE_MIN = titleOnlyCells ? 0.5 : 0.64;
     const ARTIST_PROBE_SCALE = 0.9;
