@@ -5097,6 +5097,19 @@ async function resolveRoomSpotifyPlaybackDeviceId(roomId, room, explicitDeviceId
   return spotifyDevices.resolveRoomPlaybackDeviceId(room, target, spotifyFor(roomId), state);
 }
 
+/** True when Connect is on the called clip, including a market relink at the same offset. */
+function connectMatchesCalledClip(state, room) {
+  const songId = room?.currentSong?.id;
+  if (!songId || !state) return false;
+  if (SpotifyService.playbackItemMatchesTrackId(state.item, songId)) return true;
+  if (!state.is_playing) return false;
+  const prog = Number(state.progress_ms || 0);
+  const wantMs = Number(room.currentSongStartMs || 0);
+  if (wantMs > 0 && SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs)) return true;
+  const expected = expectedPlaybackProgressMsForRoom(room);
+  return Math.abs(prog - expected) <= 12000;
+}
+
 // NEW: Simplified context monitor - watches for context hijacks AND device switches
 function startSimpleContextMonitor(roomId, deviceId) {
   clearPlaybackWatcher(roomId);
@@ -5139,6 +5152,10 @@ function startSimpleContextMonitor(roomId, deviceId) {
       const spMon = spotifyFor(roomId);
       if (room._spotifyAdvanceLocked || spMon.isQuarantined()) {
         // Halt restorations — do not poll or correct while rate-limited.
+        clearMonitorSuspect();
+        return;
+      }
+      if (room._spotifyAwaitingConfirm || room._advanceInFlight) {
         clearMonitorSuspect();
         return;
       }
@@ -5366,6 +5383,67 @@ function startSimpleContextMonitor(roomId, deviceId) {
             lockRoomSpotifyPlayback(roomId, room, 'wrong_track_restore_429', spMon);
           }
         }
+      }
+      // Case 4: Speaker drifted off the confirmed call (source-playlist context, no temp playlist).
+      else if (
+        expectedTrackId &&
+        room.currentSong &&
+        state?.item &&
+        !connectMatchesCalledClip(state, room)
+      ) {
+        if (!monitorPlaybackStateIsFresh(spMon)) {
+          clearMonitorSuspect();
+          return;
+        }
+        const nowDrift = Date.now();
+        if (room._lastWrongTrackRestoreAt && nowDrift - room._lastWrongTrackRestoreAt < 15_000) {
+          return;
+        }
+        if (!confirmMonitorSuspect('called-clip-drift', `${expectedTrackId}->${currentTrackId || 'none'}`)) {
+          routineServerLog(
+            `🕵️ Speaker left the called track once (expected ${expectedTrackId}, got ${currentTrackId || 'none'}); holding before restore`,
+          );
+          return;
+        }
+        routineServerLog(
+          `🔄 Speaker left the called clip (${room.currentSong.name || expectedTrackId}). Holding the clock and putting it back.`,
+        );
+        clearRoomTimer(roomId);
+        try {
+          if (!roomStillPlaying(roomId) || spMon.isQuarantined() || room._spotifyAdvanceLocked) return;
+          const restoreDevice = targetDeviceId || deviceId;
+          await pauseLockedSpeakerBestEffort(roomId, restoreDevice);
+          if (!roomStillPlaying(roomId)) return;
+          const startMs = room.currentSongStartMs || 0;
+          await spotifyFor(roomId).startPlayback(
+            restoreDevice,
+            [`spotify:track:${expectedTrackId}`],
+            startMs,
+            { ...songSpotifyPlaybackContextOptions(room.currentSong), allowBindAtZero: false },
+          );
+          try {
+            await spotifyFor(roomId).setRepeatState('track', restoreDevice);
+          } catch (_) {
+            /* repeat is best-effort */
+          }
+          room.songStartAtMs = Date.now();
+          room._lastWrongTrackRestoreAt = Date.now();
+          clearMonitorSuspect();
+          if (roomStillPlaying(roomId)) {
+            startSimpleProgression(roomId, restoreDevice, room.snippetLength);
+          }
+        } catch (e) {
+          console.warn('⚠️ Called-clip restore failed:', showLog.spotifyErrorSummary(e));
+          if (isSpotifyRateLimitOrQuarantineError(e, spMon)) {
+            lockRoomSpotifyPlayback(roomId, room, 'called_clip_restore_429', spMon);
+            return;
+          }
+          holdSpotifyCallUntilConfirmed(roomId, room, targetDeviceId || deviceId, {
+            reason: 'spotify_hold',
+            message: 'Spotify left the called track and would not take it back — holding this call.',
+            pauseSpeaker: isSpotifyTransient5xx(e),
+          });
+        }
       } else {
         clearMonitorSuspect();
       }
@@ -5435,6 +5513,62 @@ async function endGamePlaylistComplete(roomId, deviceId) {
   }
 
   io.to(roomId).emit('game-ended', { roomId, reason: 'playlist-complete' });
+}
+
+/** Speaker left the called clip (or never confirmed). Clock stays stopped until play confirms. */
+function spotifyHoldRetryDelayMs(attempt) {
+  const n = Math.max(1, Number(attempt) || 1);
+  return Math.min(12000, 2000 + n * 1500);
+}
+
+async function pauseLockedSpeakerBestEffort(roomId, deviceId) {
+  if (!deviceId) return;
+  try {
+    await spotifyFor(roomId).pausePlayback(deviceId);
+    routineServerLog('⏸️ Hold: paused locked speaker so leftover audio stops');
+  } catch (error) {
+    if (isSpotifyTransient5xx(error)) {
+      routineServerLog(
+        '⏸️ Hold: pause also unavailable (Spotify 5xx) — speaker may keep playing until the API returns',
+      );
+    } else {
+      routineServerLog(`⏸️ Hold: pause did not land (${showLog.spotifyErrorSummary(error)})`);
+    }
+  }
+}
+
+/**
+ * Do not mark the next call or run the snippet clock. Retry the same track until
+ * startPlayback confirms. On 5xx, pause the locked speaker when Spotify still accepts it.
+ */
+function holdSpotifyCallUntilConfirmed(roomId, room, deviceId, { reason, message, pauseSpeaker }) {
+  if (!room) return;
+  clearRoomTimer(roomId);
+  room._spotifyAwaitingConfirm = true;
+  const attempt = Number(room._spotifyHoldRetries || 0) + 1;
+  room._spotifyHoldRetries = attempt;
+  if (!room._spotifyHoldWarnedAt || Date.now() - room._spotifyHoldWarnedAt > 20000) {
+    room._spotifyHoldWarnedAt = Date.now();
+    io.to(roomId).emit('playback-warning', {
+      message:
+        message ||
+        'Spotify is unavailable — holding this call until the speaker confirms.',
+      type: reason || 'spotify_hold',
+    });
+  }
+  const delay = spotifyHoldRetryDelayMs(attempt);
+  routineServerLog(
+    `⏳ Holding call (no board advance) — retry same track in ${delay}ms (attempt ${attempt}, ${reason || 'hold'})`,
+  );
+  clearSpotifyCallRetryTimer(room);
+  if (pauseSpeaker) {
+    pauseLockedSpeakerBestEffort(roomId, deviceId).catch(() => {});
+  }
+  room._spotifyCallRetryTimer = setTimeout(() => {
+    room._spotifyCallRetryTimer = null;
+    if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
+    playNextSongSimple(roomId, deviceId, { retrying: true });
+  }, delay);
 }
 
 // NEW: Simple timer-based song progression - let timer control everything
@@ -5529,6 +5663,8 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
     return;
   }
 
+  if (!retrying) clearSpotifyCallRetryTimer(room);
+
   try {
   if (!retrying) {
     if (room.currentSongIndex + 1 >= room.playlistSongs.length) {
@@ -5560,7 +5696,10 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
     return;
   }
 
-  room.currentSongStartMs = computeSpotifySnippetRandomStartMs(room, nextSong, 'playNextSongSimple');
+  // Reuse the Early offset while this call is still unconfirmed (retries must not re-roll it).
+  if (!retrying || !(room.currentSongStartMs > 0)) {
+    room.currentSongStartMs = computeSpotifySnippetRandomStartMs(room, nextSong, 'playNextSongSimple');
+  }
 
   const resolvedDeviceId = await resolveRoomSpotifyPlaybackDeviceId(roomId, room, deviceId, null);
   if (!roomStillPlaying(roomId)) return;
@@ -5568,10 +5707,7 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
     room.selectedDeviceId = resolvedDeviceId;
   }
 
-  markNextSongCalledAndNotify(roomId, room, nextSong, room.currentSongIndex);
-  routineServerLog(
-    `📝 SIMPLE PLAYBACK: Call #${room.currentSongIndex + 1} marked: ${nextSong.name} (${nextSong.id})`,
-  );
+  room._spotifyAwaitingConfirm = true;
 
   try {
     routineServerLog(`🎵 Starting playback for: ${nextSong.name} by ${nextSong.artist} at ${room.currentSongStartMs}ms`);
@@ -5595,10 +5731,24 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
       );
     }
 
-    routineServerLog(`✅ Playback started successfully for: ${nextSong.name}`);
-    routineServerLog(`✅ Simple advance: ${nextSong.name} by ${nextSong.artist}`);
+    try {
+      await spPlay.setRepeatState('track', resolvedDeviceId);
+    } catch (repeatErr) {
+      if (isSpotifyRateLimitOrQuarantineError(repeatErr, spPlay)) throw repeatErr;
+    }
+
+    // Clock and call number start only after Spotify confirmed this clip.
+    markNextSongCalledAndNotify(roomId, room, nextSong, room.currentSongIndex);
+    room._spotifyAwaitingConfirm = false;
+    room._spotifyHoldRetries = 0;
+    room._spotifyHoldWarnedAt = 0;
     room._spotifyAdvanceSoftRetries = 0;
     room._spotifyNotPlayingSoftRetries = 0;
+    routineServerLog(
+      `📝 SIMPLE PLAYBACK: Call #${room.currentSongIndex + 1} confirmed: ${nextSong.name} (${nextSong.id})`,
+    );
+    routineServerLog(`✅ Playback started successfully for: ${nextSong.name}`);
+    routineServerLog(`✅ Simple advance: ${nextSong.name} by ${nextSong.artist}`);
 
     if (roomStillPlaying(roomId)) {
       startSimpleProgression(roomId, resolvedDeviceId, room.snippetLength);
@@ -5607,242 +5757,23 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
   } catch (error) {
     showLog.logSpotifyApiError('simple song advance', error);
     const spErr = spotifyFor(roomId);
-
-    // Confirm flakiness: fail-open — keep 20s advance alive; soft notice; no blocking alert.
-    if (error?.code === 'spotify_not_playing') {
-      const soft = Number(room._spotifyNotPlayingSoftRetries || 0);
-      io.to(roomId).emit('playback-warning', {
-        message:
-          soft < 1
-            ? 'Spotify confirm was slow — round keeps advancing. Checking the locked speaker…'
-            : 'Spotify still would not confirm this track — skipping to the next call.',
-        type: soft < 1 ? 'spotify_not_playing' : 'spotify_not_playing_autoskip',
-      });
-
-      // Never clearRoomTimer here — board must stay on the snippet clock.
-      if (roomStillPlaying(roomId)) {
-        startSimpleProgression(roomId, resolvedDeviceId, room.snippetLength);
-      }
-
-      if (soft < 1) {
-        room._spotifyNotPlayingSoftRetries = soft + 1;
-        clearSpotifyCallRetryTimer(room);
-        room._spotifyCallRetryTimer = setTimeout(async () => {
-          room._spotifyCallRetryTimer = null;
-          if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
-          try {
-            const state = await spErr.getCurrentPlaybackState();
-            const wantMs = room.currentSongStartMs || 0;
-            const trackOk = SpotifyService.playbackItemMatchesTrackId(state?.item, nextSong.id);
-            const alreadyAudible = SpotifyService.isAudibleNearEarlyStart(state, wantMs, {
-              trackId: nextSong.id,
-            });
-            const prog = Number(state?.progress_ms || 0);
-            // Market relink: Connect may show a different catalog id without linked_from while
-            // progress sits on our Early offset — never context-replay (rewinds the same 10s).
-            const progressAligned =
-              !!state?.is_playing &&
-              wantMs > 0 &&
-              SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs);
-            // Clip already going on the called track (or mid-Early after our play) — do not
-            // seek/replay/context@Early (that restarts audible audio from the Early spot).
-            if (trackOk || alreadyAudible || progressAligned) {
-              if (trackOk && state && !state.is_playing) {
-                try {
-                  await spErr.resumePlayback(resolvedDeviceId);
-                } catch (_) {
-                  /* ignore */
-                }
-              }
-              if (
-                trackOk &&
-                wantMs > 0 &&
-                prog < 2500 &&
-                Math.abs(prog - wantMs) > 4000
-              ) {
-                try {
-                  await spErr.seekToPosition(wantMs, resolvedDeviceId);
-                } catch (_) {
-                  /* ignore */
-                }
-              }
-              room._spotifyNotPlayingSoftRetries = 0;
-              routineServerLog(
-                trackOk
-                  ? '✅ Soft recover: correct track already on device (no rebind)'
-                  : progressAligned
-                    ? `✅ Soft recover: Early-aligned progress (market relink item=${state?.item?.id || 'none'} progress=${prog}ms) — no rebind`
-                    : `✅ Soft recover: already audible near Early (progress=${prog}ms) — no rebind`,
-              );
-              return;
-            }
-            // Truly silent / wrong item — one gentle replay, no bind@0.
-            routineServerLog('🔄 Soft recover: context replay without bind@0…');
-            await spErr.startPlayback(
-              resolvedDeviceId,
-              [`spotify:track:${nextSong.id}`],
-              wantMs,
-              { ...songSpotifyPlaybackContextOptions(nextSong), allowBindAtZero: false },
-            );
-            room._spotifyNotPlayingSoftRetries = 0;
-            routineServerLog('✅ Soft recover startPlayback completed');
-          } catch (recoverErr) {
-            // Last check before skip: if audio started during recover confirm, leave it alone.
-            try {
-              const late = await spErr.getCurrentPlaybackState();
-              const wantMs = room.currentSongStartMs || 0;
-              const lateProg = Number(late?.progress_ms || 0);
-              if (
-                SpotifyService.playbackItemMatchesTrackId(late?.item, nextSong.id) ||
-                (late?.is_playing &&
-                  wantMs > 0 &&
-                  SpotifyService.isProgressAlignedWithEarlyStart(lateProg, wantMs))
-              ) {
-                room._spotifyNotPlayingSoftRetries = 0;
-                routineServerLog(
-                  '✅ Soft recover: late check — audio already on called clip (no skip)',
-                );
-                return;
-              }
-            } catch (_) {
-              /* fall through to skip */
-            }
-            console.warn(
-              '⚠️ Soft recover failed — auto-skipping to keep show moving:',
-              showLog.spotifyErrorSummary(recoverErr),
-            );
-            room._spotifyNotPlayingSoftRetries = 0;
-            io.to(roomId).emit('playback-warning', {
-              message: 'Could not confirm playback on the locked speaker — skipping to the next call.',
-              type: 'spotify_not_playing_autoskip',
-            });
-            if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
-            // Advance board: next call's startPlayback replaces transport (no mid-clip Early rewind).
-            playNextSongSimple(roomId, resolvedDeviceId);
-          }
-        }, 2200);
-      } else {
-        room._spotifyNotPlayingSoftRetries = 0;
-        clearSpotifyCallRetryTimer(room);
-        room._spotifyCallRetryTimer = setTimeout(() => {
-          room._spotifyCallRetryTimer = null;
-          if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
-          playNextSongSimple(roomId, resolvedDeviceId);
-        }, 600);
-      }
-      return;
-    }
+    clearRoomTimer(roomId);
 
     if (isSpotifyRateLimitOrQuarantineError(error, spErr)) {
+      room._spotifyAwaitingConfirm = false;
       lockRoomSpotifyPlayback(roomId, room, 'advance_429', spErr);
       routineServerLog('🛑 No auto-retry — Spotify 429/quarantine host lock engaged');
       return;
     }
 
-    if (roomStillPlaying(roomId) && !room._spotifyAdvanceLocked) {
-      try {
-        if (!spErr.isQuarantined()) {
-          routineServerLog('🔄 Attempting resume/seek recover after song advance failure...');
-          try {
-            const state = await spErr.getCurrentPlaybackState();
-            const wantMs = room.currentSongStartMs || 0;
-            const trackOk = SpotifyService.playbackItemMatchesTrackId(state?.item, nextSong.id);
-            const alreadyAudible = SpotifyService.isAudibleNearEarlyStart(state, wantMs, {
-              trackId: nextSong.id,
-            });
-            const prog = Number(state?.progress_ms || 0);
-            const progressAligned =
-              !!state?.is_playing &&
-              wantMs > 0 &&
-              SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs);
-            if (trackOk || alreadyAudible || progressAligned) {
-              if (trackOk && state && !state.is_playing) {
-                await spErr.resumePlayback(resolvedDeviceId);
-              }
-              // Only seek when stuck near 0 — never rewind a mid-Early / market-relink clip.
-              if (trackOk && wantMs > 0 && prog < 2500 && Math.abs(prog - wantMs) > 4000) {
-                try {
-                  await spErr.seekToPosition(wantMs, resolvedDeviceId);
-                } catch (_) {
-                  /* ignore */
-                }
-              }
-            } else {
-              // Prefer context play without bind@0 thrash when item never bound.
-              await spErr.startPlayback(
-                resolvedDeviceId,
-                [`spotify:track:${nextSong.id}`],
-                wantMs,
-                { ...songSpotifyPlaybackContextOptions(nextSong), allowBindAtZero: false },
-              );
-            }
-          } catch {
-            await spErr.resumePlayback(resolvedDeviceId);
-          }
-          routineServerLog('✅ Recovery resume/seek attempt completed');
-          if (roomStillPlaying(roomId)) {
-            startSimpleProgression(roomId, resolvedDeviceId, room.snippetLength);
-          }
-          room._spotifyAdvanceSoftRetries = 0;
-          return;
-        }
-      } catch (resumeError) {
-        console.warn('⚠️ Failed to recover playback:', showLog.spotifyErrorSummary(resumeError));
-        if (resumeError?.code === 'spotify_not_playing') {
-          io.to(roomId).emit('playback-warning', {
-            message: resumeError.message || 'Spotify confirm flaky — round keeps advancing.',
-            type: 'spotify_not_playing',
-          });
-          if (roomStillPlaying(roomId)) {
-            startSimpleProgression(roomId, resolvedDeviceId, room.snippetLength);
-          }
-          return;
-        }
-        if (isSpotifyRateLimitOrQuarantineError(resumeError, spErr)) {
-          lockRoomSpotifyPlayback(roomId, room, 'resume_after_advance_429', spErr);
-          return;
-        }
-      }
-    }
-
-    if (room._spotifyAdvanceLocked || (spErr && spErr.isQuarantined())) {
-      lockRoomSpotifyPlayback(roomId, room, 'advance_fail_quarantine', spErr);
-      return;
-    }
-
-    const retries = Number(room._spotifyAdvanceSoftRetries || 0);
-    if (retries >= 2) {
-      console.warn('⚠️ Soft advance retries exhausted — auto-skipping to keep show moving');
-      io.to(roomId).emit('playback-warning', {
-        message:
-          'Spotify would not start this track after retries — skipping to the next call. Re-select the device under Connection if audio stays silent.',
-        type: 'advance_exhausted_autoskip',
-      });
-      room._spotifyAdvanceSoftRetries = 0;
-      // Keep advancing — do not clear timer / block on Skip.
-      if (roomStillPlaying(roomId)) {
-        startSimpleProgression(roomId, resolvedDeviceId, room.snippetLength);
-      }
-      clearSpotifyCallRetryTimer(room);
-      room._spotifyCallRetryTimer = setTimeout(() => {
-        room._spotifyCallRetryTimer = null;
-        if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
-        playNextSongSimple(roomId, resolvedDeviceId);
-      }, 600);
-      return;
-    }
-    room._spotifyAdvanceSoftRetries = retries + 1;
-    routineServerLog(`🔄 Retrying same call in 3 seconds (soft retry ${room._spotifyAdvanceSoftRetries}/2)...`);
-    // Fail-open: keep snippet clock running while we soft-retry.
-    if (roomStillPlaying(roomId)) {
-      startSimpleProgression(roomId, resolvedDeviceId, room.snippetLength);
-    }
-    clearSpotifyCallRetryTimer(room);
-    room._spotifyCallRetryTimer = setTimeout(() => {
-      room._spotifyCallRetryTimer = null;
-      if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
-      playNextSongSimple(roomId, deviceId, { retrying: true });
-    }, 3000);
+    const transient = isSpotifyTransient5xx(error) || error?.code === 'spotify_not_playing';
+    holdSpotifyCallUntilConfirmed(roomId, room, resolvedDeviceId, {
+      reason: transient ? 'spotify_hold' : 'spotify_hold',
+      message: isSpotifyTransient5xx(error)
+        ? 'Spotify is unavailable — holding this call until the speaker confirms.'
+        : 'Waiting for the locked speaker to confirm this track. The round clock is paused.',
+      pauseSpeaker: true,
+    });
   }
   } finally {
     releaseSongAdvance(room);
@@ -14288,6 +14219,9 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
     room._spotifyAdvanceLocked = false;
     room._spotifyAdvanceSoftRetries = 0;
     room._spotifyNotPlayingSoftRetries = 0;
+    room._spotifyHoldRetries = 0;
+    room._spotifyHoldWarnedAt = 0;
+    room._spotifyAwaitingConfirm = false;
     room._spotifyAdvanceLockReason = null;
     clearSpotifyCallRetryTimer(room);
     if (room.mixFinalized) {
@@ -14433,7 +14367,6 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
     routineServerLog(`🎵 Starting playback on device: ${targetDeviceId}`);
 
     let startMs = 0;
-    let firstPlaySoftFail = false;
     try {
       // Skip transfer(play=false) before first play — it primes Windows Connect paused/empty.
       startMs = computeSpotifySnippetRandomStartMs(room, firstSong, 'auto first');
@@ -14472,36 +14405,42 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
       }
     } catch (playbackError) {
       console.error('❌ Error starting playback in strict mode:', playbackError);
-      const message = playbackError?.body?.error?.message || playbackError?.message || '';
-      // Fail-open on flaky Connect confirm — do NOT hard-stop Start Game / block HostAck.
-      // Keep call #1 on the board, start simple progression (Skip stays on simple path), soft recover without bind@0.
-      if (playbackError?.code === 'spotify_not_playing') {
-        firstPlaySoftFail = true;
-        io.to(roomId).emit('playback-warning', {
-          message:
-            message ||
-            'Spotify confirm was slow on Start Game — round keeps advancing. Checking the locked speaker…',
-          type: 'spotify_not_playing',
-        });
-        try {
-          const r = rooms.get(roomId);
-          if (r) {
-            r.songStartAtMs = Date.now();
-            r.currentSongStartMs = startMs;
-          }
-        } catch {}
-      } else {
-        io.to(roomId).emit('playback-error', {
-          message:
-            message ||
-            'Spotify did not start audio on the locked device. Open Spotify, press play once, then Start Game.',
-          type: playbackError?.code || 'playback_start_failed',
+      let spStart = null;
+      try {
+        spStart = spotifyFor(roomId);
+      } catch (_) {
+        /* ignore */
+      }
+      if (isSpotifyRateLimitOrQuarantineError(playbackError, spStart)) {
+        lockRoomSpotifyPlayback(roomId, room, 'start_game_429', spStart);
+        return;
+      }
+      if (
+        isSpotifyTransient5xx(playbackError) ||
+        playbackError?.code === 'spotify_not_playing'
+      ) {
+        room.currentSongIndex = 0;
+        room.currentSongStartMs = startMs;
+        holdSpotifyCallUntilConfirmed(roomId, room, targetDeviceId, {
+          reason: 'spotify_hold',
+          message: isSpotifyTransient5xx(playbackError)
+            ? 'Spotify is unavailable — holding the first call until the speaker confirms.'
+            : 'Waiting for the locked speaker to confirm the first track. The round clock is paused.',
+          pauseSpeaker: true,
         });
         return;
       }
+      const message = playbackError?.body?.error?.message || playbackError?.message || '';
+      io.to(roomId).emit('playback-error', {
+        message:
+          message ||
+          'Spotify did not start audio on the locked device. Open Spotify, press play once, then Start Game.',
+        type: playbackError?.code || 'playback_start_failed',
+      });
+      return;
     }
 
-    // Track called song
+    // Track called song only after Spotify confirmed playback above.
     callState.callSong(room, firstSong);
 
     emitSongPlayingToRoom(roomId, room, firstSong, 0);
@@ -14509,109 +14448,13 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
     sendPlayerCardUpdates(roomId, true);
 
     routineServerLog(
-      firstPlaySoftFail
-        ? `⚠️ Start Game soft-fail (confirm flaky) — keeping call #1 + simple progression for ${firstSong.name}`
-        : `✅ Started automatic playback in room ${roomId}: ${firstSong.name} by ${firstSong.artist} on device ${targetDeviceId}`,
+      `✅ Started automatic playback in room ${roomId}: ${firstSong.name} by ${firstSong.artist} on device ${targetDeviceId}`,
     );
 
     routineServerLog(`🚀 Starting simplified playback control for room ${roomId}`);
+    room._spotifyAwaitingConfirm = false;
+    room._spotifyHoldRetries = 0;
     startSimpleProgression(roomId, targetDeviceId, room.snippetLength);
-
-    if (firstPlaySoftFail && roomStillPlaying(roomId)) {
-      room._spotifyNotPlayingSoftRetries = 1;
-      clearSpotifyCallRetryTimer(room);
-      room._spotifyCallRetryTimer = setTimeout(async () => {
-        room._spotifyCallRetryTimer = null;
-        if (!roomStillPlaying(roomId) || room._spotifyAdvanceLocked) return;
-        try {
-          const spSoft = spotifyFor(roomId);
-          const state = await spSoft.getCurrentPlaybackState();
-          const wantMs = room.currentSongStartMs || 0;
-          const trackOk = SpotifyService.playbackItemMatchesTrackId(state?.item, firstSong.id);
-          const alreadyAudible = SpotifyService.isAudibleNearEarlyStart(state, wantMs, {
-            trackId: firstSong.id,
-          });
-          const prog = Number(state?.progress_ms || 0);
-          const progressAligned =
-            !!state?.is_playing &&
-            wantMs > 0 &&
-            SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs);
-          if (trackOk || alreadyAudible || progressAligned) {
-            if (trackOk && state && !state.is_playing) {
-              try {
-                await spSoft.resumePlayback(targetDeviceId);
-              } catch (_) {
-                /* ignore */
-              }
-            }
-            if (
-              trackOk &&
-              wantMs > 0 &&
-              prog < 2500 &&
-              Math.abs(prog - wantMs) > 4000
-            ) {
-              try {
-                await spSoft.seekToPosition(wantMs, targetDeviceId);
-              } catch (_) {
-                /* ignore */
-              }
-            }
-            room._spotifyNotPlayingSoftRetries = 0;
-            routineServerLog(
-              trackOk
-                ? '✅ Start Game soft recover: correct track already on device (no rebind)'
-                : progressAligned
-                  ? `✅ Start Game soft recover: Early-aligned progress (market relink item=${state?.item?.id || 'none'} progress=${prog}ms) — no rebind`
-                  : `✅ Start Game soft recover: already audible near Early (progress=${prog}ms) — no rebind`,
-            );
-            return;
-          }
-          routineServerLog('🔄 Start Game soft recover: context replay without bind@0…');
-          await spSoft.startPlayback(
-            targetDeviceId,
-            [`spotify:track:${firstSong.id}`],
-            wantMs,
-            { ...songSpotifyPlaybackContextOptions(firstSong), allowBindAtZero: false },
-          );
-          room._spotifyNotPlayingSoftRetries = 0;
-          routineServerLog('✅ Start Game soft recover startPlayback completed');
-        } catch (recoverErr) {
-          try {
-            const spSoft = spotifyFor(roomId);
-            const late = await spSoft.getCurrentPlaybackState();
-            const wantMs = room.currentSongStartMs || 0;
-            const lateProg = Number(late?.progress_ms || 0);
-            if (
-              SpotifyService.playbackItemMatchesTrackId(late?.item, firstSong.id) ||
-              (late?.is_playing &&
-                wantMs > 0 &&
-                SpotifyService.isProgressAlignedWithEarlyStart(lateProg, wantMs))
-            ) {
-              room._spotifyNotPlayingSoftRetries = 0;
-              routineServerLog(
-                '✅ Start Game soft recover: late check — audio already on called clip (no toast)',
-              );
-              return;
-            }
-          } catch (_) {
-            /* fall through */
-          }
-          console.warn(
-            '⚠️ Start Game soft recover failed — keeping simple progression (host can Skip):',
-            showLog.spotifyErrorSummary(recoverErr),
-          );
-          room._spotifyNotPlayingSoftRetries = 0;
-          io.to(roomId).emit('playback-warning', {
-            message:
-              'Could not confirm first-song audio — round timer is running. Use Skip if the speaker stays silent.',
-            type: 'spotify_not_playing',
-          });
-          if (roomStillPlaying(roomId)) {
-            startSimpleProgression(roomId, targetDeviceId, room.snippetLength);
-          }
-        }
-      }, 2200);
-    }
 
   } catch (error) {
     console.error('❌ Error starting automatic playback:', error);
