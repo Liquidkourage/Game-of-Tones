@@ -132,7 +132,7 @@ export function normalizePatternPrizeLadder(raw: unknown): PatternPrizeStage[] |
   return out.length > 0 ? out : null;
 }
 
-export function ladderIsActiveClient(ladder: PatternPrizeStage[] | null | undefined): boolean {
+export function ladderIsActiveClient(ladder: unknown): boolean {
   return Array.isArray(ladder) && ladder.length >= 2;
 }
 
@@ -182,4 +182,33 @@ export function openStagesSummary(ladder: PatternPrizeStage[] | null | undefined
       return prize ? `${defaultStageLabel(s)} (${prize})` : defaultStageLabel(s);
     })
     .join(' · ');
+}
+
+/** Player / public scoreboard copy — parallel stages, not sequential unlock. */
+export const PRIZE_LADDER_RULES_LINE =
+  'All stages open — first to complete each wins that prize.';
+
+export type PrizeLadderStageRow = {
+  id: string;
+  label: string;
+  prize: string;
+  claimedByName: string;
+  open: boolean;
+};
+
+/** Full ladder rows including claimed (Taken) — for mid-round scoreboards. */
+export function prizeLadderStageRows(
+  ladder: PatternPrizeStage[] | null | undefined,
+): PrizeLadderStageRow[] {
+  if (!ladderIsActiveClient(ladder)) return [];
+  return (ladder || []).map((stage) => {
+    const claimedByName = String(stage.claimedBy?.playerName || '').trim();
+    return {
+      id: stage.id,
+      label: defaultStageLabel(stage),
+      prize: String(stage.prize || '').trim(),
+      claimedByName,
+      open: !claimedByName,
+    };
+  });
 }

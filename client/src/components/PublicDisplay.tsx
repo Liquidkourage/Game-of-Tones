@@ -73,10 +73,11 @@ import {
   getPatternDisplayName,
 } from '../patternDefinitions';
 import {
+  ladderIsActiveClient,
   normalizePatternPrizeLadder,
-  openStagesSummary,
   type PatternPrizeStage,
 } from '../utils/patternPrizeLadder';
+import PrizeLadderStrip from './PrizeLadderStrip';
 
 /** Avoid resetting projector demo timers when room-state re-sends the same mask Set. */
 function samePosSet(prev: Set<string>, nextList: readonly string[]): boolean {
@@ -4703,8 +4704,7 @@ const PublicDisplay: React.FC = () => {
    * Covers line / shapes / custom name / combined — chips below expand combined clauses.
    */
   const getPatternShortName = () => {
-    const ladderOpen = openStagesSummary(patternPrizeLadder);
-    if (ladderOpen) return ladderOpen;
+    // Ladder stages use PrizeLadderStrip — never stuff the joined summary into the title.
     switch (pattern) {
       case 'line':
         return describeLinePatternLabel(linesRequired);
@@ -7048,7 +7048,9 @@ const PublicDisplay: React.FC = () => {
                     ) : null}
                   </div>
                 ) : null}
-                {currentRoundPrize ? (
+                {ladderIsActiveClient(patternPrizeLadder) ? (
+                  <PrizeLadderStrip stages={patternPrizeLadder} variant="public" />
+                ) : currentRoundPrize ? (
                   <div className="public-round-prize-line" title={currentRoundPrize}>
                     {`Prize: ${currentRoundPrize}`}
                   </div>

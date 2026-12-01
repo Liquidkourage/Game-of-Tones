@@ -1688,6 +1688,105 @@ code {
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
 }
 
+/* Public prize ladder scoreboard — always-on compact strip under pattern title */
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.7vmin, 8px);
+  width: 100%;
+  flex: 0 0 auto;
+  flex-basis: 100%;
+  margin: 0.15em 0 0;
+  padding: 0;
+  box-sizing: border-box;
+  text-align: center;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__rules {
+  font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
+  font-size: clamp(0.72rem, 1.55vmin, 1.05rem);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(168, 230, 220, 0.9);
+  line-height: 1.2;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(3px, 0.55vmin, 6px);
+  width: 100%;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.35em 0.55em;
+  width: 100%;
+  padding: 0.2em 0.35em;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  box-sizing: border-box;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__stage {
+  font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
+  font-size: clamp(0.85rem, 1.85vmin, 1.35rem);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__prize {
+  font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
+  font-size: clamp(0.8rem, 1.7vmin, 1.25rem);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: rgba(245, 208, 97, 0.95);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__status {
+  font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
+  font-size: clamp(0.72rem, 1.55vmin, 1.1rem);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  justify-self: end;
+  text-align: right;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__row.is-open .prize-ladder-strip__status {
+  color: #34d399;
+}
+
+.bingo-card-display.public-pattern-panel .prize-ladder-strip--public .prize-ladder-strip__row.is-taken .prize-ladder-strip__status {
+  color: rgba(255, 255, 255, 0.62);
+  text-transform: none;
+  letter-spacing: 0.01em;
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Public display: room / players / songs — scales with panel width (QR unchanged elsewhere). */
 .quick-stats.public-info-panel {
   container-type: inline-size;

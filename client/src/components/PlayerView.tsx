@@ -18,6 +18,8 @@ import { readGuestAvatar, writeGuestAvatar } from '../utils/playerAvatars';
 import PlayerAccountGate from './PlayerAccountGate';
 import PlayerAvatarPicker from './PlayerAvatarPicker';
 import PlayerPatternHint from './PlayerPatternHint';
+import PrizeLadderStrip from './PrizeLadderStrip';
+import { ladderIsActiveClient } from '../utils/patternPrizeLadder';
 import {
   clearPlayerJoinIntent,
   clearPlayerSeat,
@@ -97,7 +99,7 @@ interface GameState {
   customMatchAnywhere?: boolean;
   /** Audience label for custom shapes (server / host). */
   customPatternName?: string;
-  /** Parallel open prize stages (≥2) — WIN WITH lists unclaimed stages. */
+  /** Parallel prize stages (≥2) — shown as Open/Taken scoreboard on phone + projector. */
   patternPrizeLadder?: Array<{
     id: string;
     pattern: string;
@@ -2606,23 +2608,8 @@ const PlayerView: React.FC = () => {
     custom: 'Custom pattern',
     composite: 'Combo pattern',
   };
-  const ladderOpenSummary =
-    Array.isArray(gameState.patternPrizeLadder) && gameState.patternPrizeLadder.length >= 2
-      ? gameState.patternPrizeLadder
-          .filter((s) => !s.claimedBy)
-          .map((s) => {
-            const label =
-              (s.label || '').trim() ||
-              (s.pattern === 'line'
-                ? `${normalizeLinesRequired(s.linesRequired ?? 1)} line`
-                : patternLabelMap[s.pattern || ''] || s.pattern || 'Stage');
-            const prize = (s.prize || '').trim();
-            return prize ? `${label} (${prize})` : label;
-          })
-          .join(' · ')
-      : '';
-  const currentPatternLabel =
-    ladderOpenSummary || patternLabelMap[gameState.pattern] || 'Pattern live';
+  const ladderActive = ladderIsActiveClient(gameState.patternPrizeLadder);
+  const currentPatternLabel = patternLabelMap[gameState.pattern] || 'Pattern live';
 
   const renderBingoCard = () => {
     const singleOneBy75Playlist =
@@ -2832,19 +2819,22 @@ const PlayerView: React.FC = () => {
           transition={{ duration: 0.35 }}
         >
           {bingoCard && gameState.pattern ? (
-            <PlayerPatternHint
-              pattern={gameState.pattern}
-              linesRequired={gameState.linesRequired}
-              customPattern={gameState.customPattern}
-              customMatchReverse={gameState.customMatchReverse}
-              customMatchAllowRotation={gameState.customMatchAllowRotation}
-              customMatchAllowMirror={gameState.customMatchAllowMirror}
-              customMatchAnywhere={gameState.customMatchAnywhere}
-              customPatternName={gameState.customPatternName}
-              patternComposite={gameState.patternComposite}
-              labelOverride={ladderOpenSummary || undefined}
-              card={bingoCard}
-            />
+            ladderActive ? (
+              <PrizeLadderStrip stages={gameState.patternPrizeLadder} variant="player" />
+            ) : (
+              <PlayerPatternHint
+                pattern={gameState.pattern}
+                linesRequired={gameState.linesRequired}
+                customPattern={gameState.customPattern}
+                customMatchReverse={gameState.customMatchReverse}
+                customMatchAllowRotation={gameState.customMatchAllowRotation}
+                customMatchAllowMirror={gameState.customMatchAllowMirror}
+                customMatchAnywhere={gameState.customMatchAnywhere}
+                customPatternName={gameState.customPatternName}
+                patternComposite={gameState.patternComposite}
+                card={bingoCard}
+              />
+            )
           ) : null}
           <div className="bingo-section-measure">
             {showMultiCardChrome ? (
@@ -3188,25 +3178,36 @@ const PlayerView: React.FC = () => {
 
                 <div className="player-v2-sheet-row player-v2-sheet-row--stacked">
                   <div className="player-v2-sheet-copy">
-                    <div className="player-v2-sheet-label">Win pattern</div>
+                    <div className="player-v2-sheet-label">
+                      {ladderActive ? 'Prize ladder' : 'Win pattern'}
+                    </div>
                     <div className="player-v2-sheet-note">
-                      {gameState.isPlaying ? 'Live · shape to complete' : 'Shape to complete'}
-                      {!gameState.pattern ? ` · ${currentPatternLabel}` : ''}
+                      {ladderActive
+                        ? gameState.isPlaying
+                          ? 'Live · all stages open at once'
+                          : 'All stages open at once'
+                        : gameState.isPlaying
+                          ? 'Live · shape to complete'
+                          : 'Shape to complete'}
+                      {!ladderActive && !gameState.pattern ? ` · ${currentPatternLabel}` : ''}
                     </div>
                   </div>
                   {gameState.pattern ? (
-                    <PlayerPatternHint
-                      pattern={gameState.pattern}
-                      linesRequired={gameState.linesRequired}
-                      customPattern={gameState.customPattern}
-                      customMatchReverse={gameState.customMatchReverse}
-                      customMatchAllowRotation={gameState.customMatchAllowRotation}
-                      customMatchAllowMirror={gameState.customMatchAllowMirror}
-                      customMatchAnywhere={gameState.customMatchAnywhere}
-                      customPatternName={gameState.customPatternName}
-                      patternComposite={gameState.patternComposite}
-                      labelOverride={ladderOpenSummary || undefined}
-                    />
+                    ladderActive ? (
+                      <PrizeLadderStrip stages={gameState.patternPrizeLadder} variant="player" />
+                    ) : (
+                      <PlayerPatternHint
+                        pattern={gameState.pattern}
+                        linesRequired={gameState.linesRequired}
+                        customPattern={gameState.customPattern}
+                        customMatchReverse={gameState.customMatchReverse}
+                        customMatchAllowRotation={gameState.customMatchAllowRotation}
+                        customMatchAllowMirror={gameState.customMatchAllowMirror}
+                        customMatchAnywhere={gameState.customMatchAnywhere}
+                        customPatternName={gameState.customPatternName}
+                        patternComposite={gameState.patternComposite}
+                      />
+                    )
                   ) : null}
                 </div>
 
