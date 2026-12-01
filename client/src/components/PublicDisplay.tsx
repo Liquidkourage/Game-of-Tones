@@ -4502,23 +4502,9 @@ const PublicDisplay: React.FC = () => {
     };
   };
 
-  /** Songs in this round, for the quiet "/ 75" on a called card. 0 when the pool is not loaded. */
-  const venueRoundSongTotal = (): number => {
-    if (columnCallListLayout) {
-      const cols = authoritativeFiveBy15Columns(fiveBy15Columns, fiveBy15ColumnsRef.current);
-      if (cols && cols.length) {
-        const n = new Set(cols.flat().filter(Boolean)).size;
-        if (n > 0) return n;
-      }
-    }
-    const pool = oneBy75IdsRef.current;
-    if (Array.isArray(pool) && pool.length > 0) return pool.length;
-    return 0;
-  };
-
   /**
-   * Call number as a bingo ball in the top-left, plus a quiet round total.
-   * Both are absolute overlays: they do not pad, notch, or reflow the title.
+   * Call number as a bingo ball in the top-left.
+   * Absolute overlay: it does not pad, notch, or reflow the title.
    */
   const renderCallNumberOverlay = (
     callNum: number | '',
@@ -4526,24 +4512,12 @@ const PublicDisplay: React.FC = () => {
     _rowPx: number,
   ): React.ReactNode => {
     if (typeof callNum !== 'number' || !Number.isFinite(callNum) || callNum <= 0) return null;
-    const total = venueRoundSongTotal();
-    const showTotal = total > 1;
     return (
-      <>
-        <span
-          className="call-num-ball"
-          aria-label={showTotal ? `Call ${callNum} of ${total}` : `Call ${callNum}`}
-        >
-          <span className="call-num-ball__digit" aria-hidden="true">
-            {callNum}
-          </span>
+      <span className="call-num-ball" aria-label={`Call ${callNum}`}>
+        <span className="call-num-ball__digit" aria-hidden="true">
+          {callNum}
         </span>
-        {showTotal ? (
-          <span className="call-num-of" aria-hidden="true">
-            / {total}
-          </span>
-        ) : null}
-      </>
+      </span>
     );
   };
 
