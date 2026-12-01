@@ -5637,9 +5637,16 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
             const alreadyAudible = SpotifyService.isAudibleNearEarlyStart(state, wantMs, {
               trackId: nextSong.id,
             });
+            const prog = Number(state?.progress_ms || 0);
+            // Market relink: Connect may show a different catalog id without linked_from while
+            // progress sits on our Early offset — never context-replay (rewinds the same 10s).
+            const progressAligned =
+              !!state?.is_playing &&
+              wantMs > 0 &&
+              SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs);
             // Clip already going on the called track (or mid-Early after our play) — do not
             // seek/replay/context@Early (that restarts audible audio from the Early spot).
-            if (trackOk || alreadyAudible) {
+            if (trackOk || alreadyAudible || progressAligned) {
               if (trackOk && state && !state.is_playing) {
                 try {
                   await spErr.resumePlayback(resolvedDeviceId);
@@ -5647,7 +5654,6 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
                   /* ignore */
                 }
               }
-              const prog = Number(state?.progress_ms || 0);
               if (
                 trackOk &&
                 wantMs > 0 &&
@@ -5664,7 +5670,9 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
               routineServerLog(
                 trackOk
                   ? '✅ Soft recover: correct track already on device (no rebind)'
-                  : `✅ Soft recover: already audible near Early (progress=${prog}ms) — no rebind`,
+                  : progressAligned
+                    ? `✅ Soft recover: Early-aligned progress (market relink item=${state?.item?.id || 'none'} progress=${prog}ms) — no rebind`
+                    : `✅ Soft recover: already audible near Early (progress=${prog}ms) — no rebind`,
               );
               return;
             }
@@ -5683,7 +5691,13 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
             try {
               const late = await spErr.getCurrentPlaybackState();
               const wantMs = room.currentSongStartMs || 0;
-              if (SpotifyService.playbackItemMatchesTrackId(late?.item, nextSong.id)) {
+              const lateProg = Number(late?.progress_ms || 0);
+              if (
+                SpotifyService.playbackItemMatchesTrackId(late?.item, nextSong.id) ||
+                (late?.is_playing &&
+                  wantMs > 0 &&
+                  SpotifyService.isProgressAlignedWithEarlyStart(lateProg, wantMs))
+              ) {
                 room._spotifyNotPlayingSoftRetries = 0;
                 routineServerLog(
                   '✅ Soft recover: late check — audio already on called clip (no skip)',
@@ -5736,12 +5750,16 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
             const alreadyAudible = SpotifyService.isAudibleNearEarlyStart(state, wantMs, {
               trackId: nextSong.id,
             });
-            if (trackOk || alreadyAudible) {
+            const prog = Number(state?.progress_ms || 0);
+            const progressAligned =
+              !!state?.is_playing &&
+              wantMs > 0 &&
+              SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs);
+            if (trackOk || alreadyAudible || progressAligned) {
               if (trackOk && state && !state.is_playing) {
                 await spErr.resumePlayback(resolvedDeviceId);
               }
-              const prog = Number(state?.progress_ms || 0);
-              // Only seek when stuck near 0 — never rewind a mid-Early clip.
+              // Only seek when stuck near 0 — never rewind a mid-Early / market-relink clip.
               if (trackOk && wantMs > 0 && prog < 2500 && Math.abs(prog - wantMs) > 4000) {
                 try {
                   await spErr.seekToPosition(wantMs, resolvedDeviceId);
@@ -14513,7 +14531,12 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
           const alreadyAudible = SpotifyService.isAudibleNearEarlyStart(state, wantMs, {
             trackId: firstSong.id,
           });
-          if (trackOk || alreadyAudible) {
+          const prog = Number(state?.progress_ms || 0);
+          const progressAligned =
+            !!state?.is_playing &&
+            wantMs > 0 &&
+            SpotifyService.isProgressAlignedWithEarlyStart(prog, wantMs);
+          if (trackOk || alreadyAudible || progressAligned) {
             if (trackOk && state && !state.is_playing) {
               try {
                 await spSoft.resumePlayback(targetDeviceId);
@@ -14521,7 +14544,6 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
                 /* ignore */
               }
             }
-            const prog = Number(state?.progress_ms || 0);
             if (
               trackOk &&
               wantMs > 0 &&
@@ -14538,7 +14560,9 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
             routineServerLog(
               trackOk
                 ? '✅ Start Game soft recover: correct track already on device (no rebind)'
-                : `✅ Start Game soft recover: already audible near Early (progress=${prog}ms) — no rebind`,
+                : progressAligned
+                  ? `✅ Start Game soft recover: Early-aligned progress (market relink item=${state?.item?.id || 'none'} progress=${prog}ms) — no rebind`
+                  : `✅ Start Game soft recover: already audible near Early (progress=${prog}ms) — no rebind`,
             );
             return;
           }
@@ -14556,7 +14580,13 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
             const spSoft = spotifyFor(roomId);
             const late = await spSoft.getCurrentPlaybackState();
             const wantMs = room.currentSongStartMs || 0;
-            if (SpotifyService.playbackItemMatchesTrackId(late?.item, firstSong.id)) {
+            const lateProg = Number(late?.progress_ms || 0);
+            if (
+              SpotifyService.playbackItemMatchesTrackId(late?.item, firstSong.id) ||
+              (late?.is_playing &&
+                wantMs > 0 &&
+                SpotifyService.isProgressAlignedWithEarlyStart(lateProg, wantMs))
+            ) {
               room._spotifyNotPlayingSoftRetries = 0;
               routineServerLog(
                 '✅ Start Game soft recover: late check — audio already on called clip (no toast)',

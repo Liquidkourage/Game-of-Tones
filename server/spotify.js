@@ -47,6 +47,18 @@ function playbackItemMatchesTrackId(item, trackId) {
 }
 
 /**
+ * Tight progress band around the Early/Random offset we just issued.
+ * Wider than a seek glitch, tighter than isAudibleNearEarlyStart's +35s window so a
+ * previous song mid-clip does not look like "our" Early.
+ */
+function isProgressAlignedWithEarlyStart(progressMs, wantMs) {
+  const early = Math.max(0, Math.floor(Number(wantMs) || 0));
+  const prog = Number(progressMs || 0);
+  if (!(early > 0) || !Number.isFinite(prog)) return false;
+  return prog >= early - 2500 && prog <= early + 12000;
+}
+
+/**
  * After a context play, audio may already be mid-Early on a linked/market id.
  * Soft-recover must not re-fire context@Early (audible restart) when this is true.
  *
@@ -54,6 +66,9 @@ function playbackItemMatchesTrackId(item, trackId) {
  * Never treat "progress near Early while a *previous* song is still playing" as success —
  * that caused false confirms and audible hiccups on album-context Requests plays.
  * item=none Connect lag: return false so callers keep polling (do not guess).
+ *
+ * Market relinks without linked_from: use isProgressAlignedWithEarlyStart after context play
+ * (see confirmPlaying) — Connect often returns a different item.id than the URI we offset to.
  */
 function isAudibleNearEarlyStart(state, wantMs, { trackId = null } = {}) {
   if (!state?.is_playing) return false;
@@ -1893,7 +1908,9 @@ class SpotifyService {
           ? ` linked_from=${snap.linkedFromId}`
           : '';
         routineSpotifyLog(
-          `🔎 startPlayback ${label}#${attempt}: is_playing=${snap.playing} item=${snap.itemId || 'none'}${linkNote} progress=${snap.progressMs}ms ok=${ok}`,
+          `🔎 startPlayback ${label}#${attempt}: is_playing=${snap.playing} item=${snap.itemId || 'none'}${linkNote} progress=${snap.progressMs}ms ok=${ok}${
+            !ok && trackId && snap.itemId ? ` want=${trackId}` : ''
+          }`,
         );
         if (ok) return true;
         // Bound with correct item even if is_playing flickers — don't destroy the session.
@@ -1907,6 +1924,20 @@ class SpotifyService {
         ) {
           routineSpotifyLog(
             `✅ startPlayback ${label}#${attempt}: already audible near Early (progress=${snap.progressMs}ms) — success without rebind`,
+          );
+          return true;
+        }
+        // Market relink: Connect plays an alternate catalog id without linked_from. Progress
+        // sitting on our Early offset after context play means audio already started — do not
+        // throw spotify_not_playing (that soft-recovers and rewinds the same Early clip).
+        if (
+          snap.playing &&
+          positionMs > 0 &&
+          attempt >= 2 &&
+          isProgressAlignedWithEarlyStart(snap.progressMs, positionMs)
+        ) {
+          routineSpotifyLog(
+            `✅ startPlayback ${label}#${attempt}: Early-aligned progress with id mismatch (item=${snap.itemId || 'none'} want=${trackId || 'n/a'} progress=${snap.progressMs}ms) — market relink success`,
           );
           return true;
         }
@@ -2861,6 +2892,7 @@ Object.assign(SpotifyService, {
   NON_ESSENTIAL_WEB_API_CALLERS,
   playbackItemMatchesTrackId,
   isAudibleNearEarlyStart,
+  isProgressAlignedWithEarlyStart,
   normalizeSpotifyTrackId,
 });
 module.exports = SpotifyService; 
