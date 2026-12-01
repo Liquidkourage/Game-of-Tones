@@ -10521,6 +10521,18 @@ io.on('connection', (socket) => {
 
         persistAllDealtCardsRoundToken(room);
         emitPublicDisplayPoolLayout(roomId, room);
+        // game-started clears the venue header, then puts this list back.
+        // A 1×75 round must have one title here or the bar stays blank.
+        if (!fiveByFifteenColumnsMatchCurrentDeck(room)) {
+          const existing = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames).filter((name) =>
+            String(name || '').trim(),
+          );
+          const title =
+            existing.length === 1
+              ? existing[0]
+              : oneBy75HeaderName({ ...room, currentRoundPlaylistNames: [] });
+          if (title) room.currentRoundPlaylistNames = [title];
+        }
         clearProjectorWinnerOverlays(room, roomId);
 
         const playbackOrderPayload = showDeck.map((s) => ({

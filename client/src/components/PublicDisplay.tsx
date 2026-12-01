@@ -5091,8 +5091,10 @@ const PublicDisplay: React.FC = () => {
   const renderPlaylistNamesHeaderRow = (
     layoutMode: '5x15' | '1x75',
     activeColumnIndex: number | null = null,
+    namesOverride?: string[],
   ): React.ReactNode => {
-    const cleaned = playlistNames.map((raw) => playlistDisplayParts(String(raw || '')).title);
+    const sourceNames = namesOverride ?? playlistNames;
+    const cleaned = sourceNames.map((raw) => playlistDisplayParts(String(raw || '')).title);
     const nonEmpty = cleaned.filter(Boolean);
     if (nonEmpty.length === 0) return null;
 
@@ -5554,10 +5556,18 @@ const PublicDisplay: React.FC = () => {
         ? { flex: `0 0 ${colWidthPx}px`, width: colWidthPx, maxWidth: colWidthPx, minWidth: 0 }
         : undefined;
 
-    const playlistHeader =
-      playlistNames.filter((n) => String(n || '').trim()).length <= 1
-        ? renderPlaylistNamesHeaderRow('1x75')
-        : null;
+    const trimmedPlaylistTitles = playlistNames
+      .map((name) => String(name || '').trim())
+      .filter(Boolean);
+    // One playlist title. If the old five categories are still in state, use the
+    // round name so the bar does not disappear.
+    const oneBy75HeaderTitle =
+      trimmedPlaylistTitles.length === 1
+        ? trimmedPlaylistTitles[0]
+        : roundHeaderLabel || '';
+    const playlistHeader = oneBy75HeaderTitle
+      ? renderPlaylistNamesHeaderRow('1x75', null, [oneBy75HeaderTitle])
+      : null;
 
     const fullCardColClass =
       isFullCardPattern && uncapFullCardCallLayout ? ' call-carousel-col--full-card' : '';
