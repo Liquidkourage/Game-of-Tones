@@ -1226,8 +1226,35 @@ function shouldRetainRoomAfterHostDisconnect(room) {
  * deleting immediately wiped round/playlist setup and recreated the room empty.
  */
 const HOST_DISCONNECT_ROOM_GRACE_MS = 10 * 60 * 1000;
+/** Keep the host seat through a short socket blip so a wifi flicker cannot hand the room away. */
+const HOST_RECLAIM_GRACE_MS = 15 * 1000;
 /** roomId -> timeout handle for pending delayed cleanup. */
 const pendingRoomCleanupTimers = new Map();
+/** roomId -> timeout that clears room.host after HOST_RECLAIM_GRACE_MS. */
+const pendingHostClearTimers = new Map();
+
+function cancelPendingHostClear(roomId) {
+  const t = pendingHostClearTimers.get(roomId);
+  if (!t) return;
+  clearTimeout(t);
+  pendingHostClearTimers.delete(roomId);
+}
+
+function scheduleHostReclaimGrace(roomId, socketId) {
+  cancelPendingHostClear(roomId);
+  const t = setTimeout(() => {
+    pendingHostClearTimers.delete(roomId);
+    const live = rooms.get(roomId);
+    if (!live || live.host !== socketId) return;
+    const sock = io.sockets.sockets.get(socketId);
+    if (sock && sock.connected) return;
+    live.host = null;
+    routineServerLog(
+      `Host grace elapsed for room ${roomId}; host seat cleared until a host reconnects`,
+    );
+  }, HOST_RECLAIM_GRACE_MS);
+  pendingHostClearTimers.set(roomId, t);
+}
 
 function cancelPendingRoomCleanup(roomId, reason) {
   const t = pendingRoomCleanupTimers.get(roomId);
@@ -6687,6 +6714,16 @@ io.on('connection', (socket) => {
           effectiveIsHost = true;
           routineServerLog(`Host reconnected (stable id) for room ${roomId}`);
         } else if (!oldHostConnected) {
+          if (pendingHostClearTimers.has(roomId)) {
+            effectiveIsHost = false;
+            routineServerLog(`Host grace active — refusing takeover of room ${roomId}`);
+            socket.emit('host-join-denied', {
+              roomId,
+              reason: 'host_reconnecting',
+              message: 'The host connection blipped. Give them a few seconds to reconnect.',
+            });
+            return;
+          }
           participantIdentity.setHostBinding(room, {
             participantId: hostParticipantId,
             socketId: socket.id,
@@ -6727,6 +6764,8 @@ io.on('connection', (socket) => {
         }
       }
     }
+
+    if (effectiveIsHost) cancelPendingHostClear(roomId);
 
     if (wantsHost && !effectiveIsHost) {
       // Other denial paths (secret/owner) already emitted host-join-denied above.
@@ -11538,9 +11577,9 @@ io.on('connection', (socket) => {
               });
               routineServerLog(`Assigned ${newHost.name} as new host for room ${roomId}`);
             } else {
-              room.host = null;
+              scheduleHostReclaimGrace(roomId, socket.id);
               routineServerLog(
-                `Host disconnected from room ${roomId}; host cleared until a host reconnects (players unchanged)`
+                `Host disconnected from room ${roomId}; keeping the host seat for ${HOST_RECLAIM_GRACE_MS / 1000}s (players unchanged)`,
               );
             }
           } else {

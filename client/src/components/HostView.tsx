@@ -598,6 +598,23 @@ function layoutHostDomToasts() {
   }
 }
 
+/** Non-blocking stand-in for window.alert so a notice cannot freeze the host screen. */
+function hostNotice(message: unknown) {
+  const text = String(message ?? '')
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!text) return;
+  const lower = text.toLowerCase();
+  const type: 'info' | 'success' | 'warn' | 'error' =
+    /fail|error|could not|couldn't|cannot|can't|not connected|not available|please /.test(lower)
+      ? 'error'
+      : /success|saved|created|ready|loaded/.test(lower)
+        ? 'success'
+        : 'warn';
+  pushHostDomToast(text, type, text.length > 160 ? 7000 : 4500);
+}
+
 function pushHostDomToast(
   message: string,
   type: 'info' | 'success' | 'warn' | 'error' = 'info',
@@ -4445,15 +4462,15 @@ const HostView: React.FC = () => {
 
   const saveSelectedDevice = useCallback(async () => {
     if (!selectedDevice) {
-      alert('Please select a device first');
+      hostNotice('Please select a device first');
       return;
     }
     if (isSpotifyJamDevice(selectedDevice) && !venueSpotifyJamMode) {
-      alert('Enable “Venue uses Spotify Jam” in Connection before selecting a Jam session as the playback device.');
+      hostNotice('Enable “Venue uses Spotify Jam” in Connection before selecting a Jam session as the playback device.');
       return;
     }
     if (!readHostSpotifyWebEnabled()) {
-      alert('Connect Spotify from Connection first.');
+      hostNotice('Connect Spotify from Connection first.');
       return;
     }
 
@@ -4471,14 +4488,14 @@ const HostView: React.FC = () => {
       if (data.success) {
         console.log('Device saved successfully:', data.message);
         syncSelectedPlaybackDeviceToRoom(selectedDevice);
-        alert(`Device saved: ${selectedDevice.name}`);
+        hostNotice(`Device saved: ${selectedDevice.name}`);
       } else {
         console.error('Failed to save device:', data.error);
-        alert(data.message || data.error || 'Failed to save device');
+        hostNotice(data.message || data.error || 'Failed to save device');
       }
     } catch (error) {
       console.error('Error saving device:', error);
-      alert('Error saving device');
+      hostNotice('Error saving device');
     }
   }, [selectedDevice, syncSelectedPlaybackDeviceToRoom, venueSpotifyJamMode]);
 
@@ -5138,7 +5155,7 @@ const HostView: React.FC = () => {
 
     newSocket.on('song-alias-error', (data: { message?: string }) => {
       const msg = data?.message?.trim();
-      if (msg) window.alert(msg);
+      if (msg) hostNotice(msg);
     });
 
     newSocket.on('game-ended', () => {
@@ -5733,7 +5750,7 @@ const HostView: React.FC = () => {
         emitHostJoinImpl();
         return;
       }
-      alert(`Server error: ${msg}`);
+      hostNotice(`Server error: ${msg}`);
       addLog(`Server error: ${msg}`, 'error');
     });
 
@@ -5847,9 +5864,9 @@ const HostView: React.FC = () => {
       
       if (type === 'restriction' && suggestions.length > 0) {
         const suggestionText = suggestions.map((s: string, i: number) => `${i + 1}. ${s}`).join('\n');
-        alert(`${msg}\n\nPossible solutions:\n${suggestionText}\n\nTip: Ensure Spotify is open and active on your chosen device, then use Transfer Playback in the Spotify app.`);
+        hostNotice(`${msg}\n\nPossible solutions:\n${suggestionText}\n\nTip: Ensure Spotify is open and active on your chosen device, then use Transfer Playback in the Spotify app.`);
       } else {
-        alert(msg + '\n\nTip: Ensure Spotify is open and active on your chosen device, then use Transfer Playback in the Spotify app.');
+        hostNotice(msg + '\n\nTip: Ensure Spotify is open and active on your chosen device, then use Transfer Playback in the Spotify app.');
       }
     });
 
@@ -6429,7 +6446,7 @@ const HostView: React.FC = () => {
     }
     if (!socket || playlists.length === 0) return false;
     if (!isValidRoundPlaylistCount(playlists.length)) {
-      window.alert(roundPlaylistCountError(playlists.length));
+      hostNotice(roundPlaylistCountError(playlists.length));
       addLog(`Finalize blocked: ${playlists.length} playlists selected — rounds need 1 or 5.`, 'warn');
       return false;
     }
@@ -6495,7 +6512,7 @@ const HostView: React.FC = () => {
           });
 
           if (listToSend.length === 0) {
-            window.alert(
+            hostNotice(
               'No songs could be loaded from your playlists. Check Spotify and/or YouTube Music under Connection, refresh your library, fix any disconnects, and wait out API rate limits before retrying.'
             );
             return false;
@@ -6503,7 +6520,7 @@ const HostView: React.FC = () => {
         }
 
         if (listToSend.length === 0) {
-          window.alert('No tracks to finalize. Try Save round again or pick playlists.');
+          hostNotice('No tracks to finalize. Try Save round again or pick playlists.');
           return false;
         }
 
@@ -6757,7 +6774,7 @@ const HostView: React.FC = () => {
         a.remove();
         URL.revokeObjectURL(url);
       } catch (e) {
-        window.alert(e instanceof Error ? e.message : 'Could not build preview PDF.');
+        hostNotice(e instanceof Error ? e.message : 'Could not build preview PDF.');
       } finally {
         setPrintablePdfLoading(false);
       }
@@ -6839,7 +6856,7 @@ const HostView: React.FC = () => {
           URL.revokeObjectURL(url);
         } catch (e) {
           console.error(e);
-          window.alert(e instanceof Error ? e.message : 'Could not build printable PDF.');
+          hostNotice(e instanceof Error ? e.message : 'Could not build printable PDF.');
         } finally {
           setPrintablePdfLoading(false);
         }
@@ -6875,7 +6892,7 @@ const HostView: React.FC = () => {
       const ids = playlistIdsForRoundExport(round);
       if (ids.length === 0) return;
       if (!eventRoundSnapshotMeetsSaveThreshold(round, freeSpaceEnabled)) {
-        window.alert(
+        hostNotice(
           'Save this round first. Print PDF uses the frozen snapshot from Save round (same pool as the call sheet), not the current live mix.',
         );
         return;
@@ -6906,14 +6923,14 @@ const HostView: React.FC = () => {
   /** One PDF for zero-Wi-Fi play: guide, cues, audio checklist, call sheets, and cards. */
   const handleSaveOfflineShowPack = useCallback(() => {
     if (!socket || !roomId) {
-      window.alert('Connect to the room first.');
+      hostNotice('Connect to the room first.');
       return;
     }
     const saved = eventRoundsRef.current.filter((r) =>
       eventRoundSnapshotMeetsSaveThreshold(r, freeSpaceEnabled),
     );
     if (saved.length === 0) {
-      window.alert('No saved rounds yet. Use Save round on each bucket you want in the offline pack.');
+      hostNotice('No saved rounds yet. Use Save round on each bucket you want in the offline pack.');
       return;
     }
 
@@ -7012,7 +7029,7 @@ const HostView: React.FC = () => {
         URL.revokeObjectURL(url);
       } catch (e) {
         console.error(e);
-        window.alert(e instanceof Error ? e.message : 'Could not build offline show pack.');
+        hostNotice(e instanceof Error ? e.message : 'Could not build offline show pack.');
       } finally {
         setPrintablePdfLoading(false);
       }
@@ -7034,13 +7051,13 @@ const HostView: React.FC = () => {
       if (!round) return;
       const snap = round.savedMixSnapshot;
       if (!eventRoundSnapshotMeetsSaveThreshold(round, freeSpaceEnabled)) {
-        window.alert(
+        hostNotice(
           'Save this round first so there is a snapshot with enough tracks. The call sheet uses the frozen playback order from Save round.',
         );
         return;
       }
       if (!snap?.songs?.length) {
-        window.alert('No snapshot songs found for this round. Save the round again and retry.');
+        hostNotice('No snapshot songs found for this round. Save the round again and retry.');
         return;
       }
       try {
@@ -7062,7 +7079,7 @@ const HostView: React.FC = () => {
         URL.revokeObjectURL(url);
       } catch (e) {
         console.error(e);
-        window.alert('Could not build call sheet PDF. Try again or use a shorter round name.');
+        hostNotice('Could not build call sheet PDF. Try again or use a shorter round name.');
       }
     },
     [roomId, freeSpaceEnabled, roundPrintMetaFor],
@@ -7100,7 +7117,7 @@ const HostView: React.FC = () => {
     );
 
     if (needsHostSpotifyForStart && !isSpotifyConnected) {
-      alert('Spotify is not connected. Open Settings → Playback & connections and connect Spotify first.');
+      hostNotice('Spotify is not connected. Open Settings → Playback & connections and connect Spotify first.');
       return false;
     }
 
@@ -7108,13 +7125,13 @@ const HostView: React.FC = () => {
       playlistsForStart.length > 0 && playlistsForStart.every((p) => p.appleMusic === true);
     const hasAnyAppleStart = playlistsForStart.some((p) => p.appleMusic === true);
     if (hasAnyAppleStart && !appleOnlyStart) {
-      alert(
+      hostNotice(
         'Apple Music v1 supports Apple-only rounds. Remove Spotify/YouTube playlists from this mix, or use those sources alone.',
       );
       return false;
     }
     if (appleOnlyStart && !appleMusicConnected) {
-      alert('Apple Music is not connected. Open Settings → Playback & connections and connect Apple Music first.');
+      hostNotice('Apple Music is not connected. Open Settings → Playback & connections and connect Apple Music first.');
       return false;
     }
 
@@ -7133,7 +7150,7 @@ const HostView: React.FC = () => {
       !!roundForStart && !!snapPool && snapPool.length >= needSnapTracks;
 
     if (!useSavedRoundPlayback && playlistsForStart.length === 0) {
-      alert('Please select at least one playlist or official catalog pack');
+      hostNotice('Please select at least one playlist or official catalog pack');
       return false;
     }
 
@@ -7142,14 +7159,14 @@ const HostView: React.FC = () => {
       ? roundForStart.playlistIds?.length ?? 0
       : playlistsForStart.length;
     if (!isValidRoundPlaylistCount(startPlaylistCount)) {
-      alert(roundPlaylistCountError(startPlaylistCount));
+      hostNotice(roundPlaylistCountError(startPlaylistCount));
       return false;
     }
 
     if (!simulateSpotifyPlayback && needsHostSpotifyForStart && !selectedDevice) {
       connectionModalOpenedByUserRef.current = false;
       setShowConnectionModal(true);
-      alert(
+      hostNotice(
         'Please select a Spotify playback device first.\n\nPick a device under Playback device in the Connection panel (also under Settings), or open Spotify on your target device and tap Refresh devices.'
       );
       return false;
@@ -7158,7 +7175,7 @@ const HostView: React.FC = () => {
     if (!simulateSpotifyPlayback && needsHostSpotifyForStart && playbackDeviceNotInList) {
       connectionModalOpenedByUserRef.current = false;
       setShowConnectionModal(true);
-      alert(
+      hostNotice(
         'Your selected Spotify device is not available right now. Open Spotify on that device, tap Refresh devices in Connection, and pick it again.'
       );
       return false;
@@ -7176,7 +7193,7 @@ const HostView: React.FC = () => {
           : lastFinalizeMixSongListRef.current ?? [];
 
     if (!useSavedRoundPlayback && resolveSongListForStart().length === 0) {
-      alert(
+      hostNotice(
         needsHostSpotifyForStart
           ? 'No songs loaded from playlists. Ensure Spotify is connected and playlists have tracks, then try again.'
           : 'No songs loaded. Connect YouTube or Apple Music under Settings if needed, load playlists, then try Show Playlists or Start Game again.'
@@ -7194,7 +7211,7 @@ const HostView: React.FC = () => {
           freeSpace: freeSpaceForStart,
         });
         if (!ok) {
-          alert(
+          hostNotice(
             'Could not finalize the mix in time. Try Show Playlists, wait for the confirmation, then Start Game.'
           );
           return false;
@@ -7206,7 +7223,7 @@ const HostView: React.FC = () => {
         : resolveSongListForStart();
 
       if (songListForStart.length === 0) {
-        alert('No song pool is available. Refresh the page or load playlists again.');
+        hostNotice('No song pool is available. Refresh the page or load playlists again.');
         return false;
       }
 
@@ -7228,7 +7245,7 @@ const HostView: React.FC = () => {
           normalizePatternComposite(roundForStart?.patternComposite) ??
           normalizePatternComposite(patternComposite);
         if (!spec) {
-          window.alert(
+          hostNotice(
             'This round uses a combined pattern but it could not be loaded. Configure Combined (AND/OR) in Round builder.',
           );
           setIsStartingGame(false);
@@ -7238,7 +7255,7 @@ const HostView: React.FC = () => {
       }
 
       if (patternForStart === 'custom' && maskForStart.length === 0) {
-        window.alert(
+        hostNotice(
           'This round uses a custom pattern but no squares are saved. Choose a saved custom pattern (or draw one) in Round builder, then try Start Game again.',
         );
         setIsStartingGame(false);
@@ -8385,7 +8402,7 @@ const HostView: React.FC = () => {
       ? updateCustomPattern(overwriteId, patternData)
       : saveCustomPattern(patternData);
     if (!savedPattern) {
-      window.alert(overwriteId ? 'Could not update that saved shape.' : 'Could not save pattern.');
+      hostNotice(overwriteId ? 'Could not update that saved shape.' : 'Could not save pattern.');
       return;
     }
     setSavedCustomPatterns(getSavedCustomPatterns());
@@ -8694,10 +8711,11 @@ const HostView: React.FC = () => {
     });
     verificationTimeoutRef.current = setTimeout(() => {
       verificationTimeoutRef.current = null;
-      console.warn('Verification response timeout - clearing modal');
-      addLog('Verification response timeout - modal cleared', 'warn');
-      setPendingVerification(null);
-      setGamePaused(false);
+      addLog('Verification still waiting — claim left on screen', 'warn');
+      showToast(
+        'Still waiting for the server. This bingo claim stays up until you approve or reject it.',
+        'warn',
+      );
       setIsProcessingVerification(false);
     }, 15000);
   };
@@ -8957,7 +8975,7 @@ const HostView: React.FC = () => {
 
       const songs = resolveRoundCallOrderSongs(round);
       if (songs.length === 0) {
-        window.alert(
+        hostNotice(
           'No call-order songs for this round yet. Save the round (or finalize the mix) so the #1–N list is locked, then try again.',
         );
         return;
@@ -8965,13 +8983,13 @@ const HostView: React.FC = () => {
 
       const spotifyIds = spotifyTrackIdsInPlayOrder(songs);
       if (spotifyIds.length === 0) {
-        window.alert(
+        hostNotice(
           'This call order has no Spotify track ids (e.g. YouTube/Apple night). Use the call sheet PDF instead.',
         );
         return;
       }
       if (!readHostSpotifyWebEnabled() || !isSpotifyConnectedRef.current) {
-        window.alert('Connect Spotify from Connection first.');
+        hostNotice('Connect Spotify from Connection first.');
         return;
       }
       if (callOrderPlaylistInFlightRef.current.has(roundIndex)) return;
@@ -9049,7 +9067,7 @@ const HostView: React.FC = () => {
           error: message,
         });
         addLog(`Could not create call-order playlist: ${message}`, 'warn');
-        window.alert(`Failed to create playlist: ${message}`);
+        hostNotice(`Failed to create playlist: ${message}`);
       } finally {
         callOrderPlaylistInFlightRef.current.delete(roundIndex);
       }
@@ -9083,7 +9101,7 @@ const HostView: React.FC = () => {
     }
 
     if (songs.length === 0) {
-      alert('No played songs recorded yet tonight.');
+      hostNotice('No played songs recorded yet tonight.');
       return;
     }
 
@@ -9096,17 +9114,17 @@ const HostView: React.FC = () => {
         .join('\n');
       try {
         await navigator.clipboard.writeText(lines);
-        alert(
+        hostNotice(
           `Saved ${songs.length} played song(s) to the clipboard (no Spotify track ids to playlist).`,
         );
       } catch {
-        alert(`Played tonight (${songs.length}):\n\n${lines}`);
+        hostNotice(`Played tonight (${songs.length}):\n\n${lines}`);
       }
       return;
     }
 
     if (!readHostSpotifyWebEnabled() || !isSpotifyConnectedRef.current) {
-      alert('Connect Spotify from Connection first.');
+      hostNotice('Connect Spotify from Connection first.');
       return;
     }
 
@@ -9139,7 +9157,7 @@ const HostView: React.FC = () => {
         `Created tonight’s played playlist: ${data.playlistName} (${spotifyIds.length} songs)`,
         'info',
       );
-      alert(
+      hostNotice(
         `Created playlist: ${data.playlistName}\n${spotifyIds.length} Spotify tracks\n\n${playlistUrl}`,
       );
       if (playlistUrl) {
@@ -9148,7 +9166,7 @@ const HostView: React.FC = () => {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown error';
       addLog(`Failed to create tonight’s played playlist: ${message}`, 'error');
-      alert(`Failed to create playlist: ${message}`);
+      hostNotice(`Failed to create playlist: ${message}`);
     }
   }, [roomId, addLog]);
 
@@ -10235,11 +10253,11 @@ const HostView: React.FC = () => {
 
   const transferToSelectedDevice = useCallback(async () => {
     if (!selectedDevice) {
-      alert('Please select a device first');
+      hostNotice('Please select a device first');
       return;
     }
     if (!readHostSpotifyWebEnabled()) {
-      alert('Connect Spotify from Connection first.');
+      hostNotice('Connect Spotify from Connection first.');
       return;
     }
     try {
@@ -10262,7 +10280,7 @@ const HostView: React.FC = () => {
           if (err?.error) msg = String(err.error);
         } catch {}
         console.error('? Failed to transfer playback:', msg);
-        alert(`Transfer failed: ${msg}`);
+        hostNotice(`Transfer failed: ${msg}`);
       }
     } catch (e) {
       console.error('? Error transferring playback:', e);
@@ -10272,7 +10290,7 @@ const HostView: React.FC = () => {
   const recoverPlayback = useCallback(async () => {
     try {
       if (!selectedDevice?.id) {
-        alert('Select a Spotify device first');
+        hostNotice('Select a Spotify device first');
         return;
       }
       if (!readHostSpotifyWebEnabled()) return;
@@ -10618,9 +10636,11 @@ const HostView: React.FC = () => {
     });
     verificationTimeoutRef.current = setTimeout(() => {
       verificationTimeoutRef.current = null;
-      addLog('Approve timed out — clearing verification modal', 'warn');
-      setPendingVerification(null);
-      setGamePaused(false);
+      addLog('Approve still waiting — claim left on screen', 'warn');
+      showToast(
+        'Still waiting for the server. This bingo claim stays up until you approve or reject it.',
+        'warn',
+      );
       setIsProcessingVerification(false);
     }, 15000);
   }, [socket, roomId, pendingVerification, addLog]);
@@ -10641,9 +10661,11 @@ const HostView: React.FC = () => {
     });
     verificationTimeoutRef.current = setTimeout(() => {
       verificationTimeoutRef.current = null;
-      addLog('Reject timed out — clearing verification modal', 'warn');
-      setPendingVerification(null);
-      setGamePaused(false);
+      addLog('Reject still waiting — claim left on screen', 'warn');
+      showToast(
+        'Still waiting for the server. This bingo claim stays up until you approve or reject it.',
+        'warn',
+      );
       setIsProcessingVerification(false);
     }, 15000);
   }, [socket, roomId, pendingVerification, addLog]);
@@ -10665,9 +10687,11 @@ const HostView: React.FC = () => {
     });
     verificationTimeoutRef.current = setTimeout(() => {
       verificationTimeoutRef.current = null;
-      addLog('Award & continue timed out — clearing verification modal', 'warn');
-      setPendingVerification(null);
-      setGamePaused(false);
+      addLog('Award & continue still waiting — claim left on screen', 'warn');
+      showToast(
+        'Still waiting for the server. This bingo claim stays up until you approve or reject it.',
+        'warn',
+      );
       setIsProcessingVerification(false);
     }, 15000);
   }, [socket, roomId, pendingVerification, addLog]);
@@ -10675,7 +10699,7 @@ const HostView: React.FC = () => {
   // Create output playlist
   const createOutputPlaylist = useCallback(async () => {
     if (!songList || songList.length === 0) {
-      alert('No songs available to create playlist. Please finalize a mix first.');
+      hostNotice('No songs available to create playlist. Please finalize a mix first.');
       return;
     }
 
@@ -10683,7 +10707,7 @@ const HostView: React.FC = () => {
     if (!playlistName) return;
 
     if (!readHostSpotifyWebEnabled()) {
-      alert('Connect Spotify from Connection first.');
+      hostNotice('Connect Spotify from Connection first.');
       return;
     }
 
@@ -10705,7 +10729,7 @@ const HostView: React.FC = () => {
       
       if (data.success) {
         addLog(`? Created output playlist: ${data.playlistName} (${data.trackCount} songs)`, 'info');
-        alert(`Successfully created playlist: ${data.playlistName}\n\nIt will appear in your Spotify library under "Game Of Tones Output" playlists.`);
+        hostNotice(`Successfully created playlist: ${data.playlistName}\n\nIt will appear in your Spotify library under "Game Of Tones Output" playlists.`);
       } else {
         throw new Error(data.error || 'Failed to create playlist');
       }
@@ -10713,7 +10737,7 @@ const HostView: React.FC = () => {
       console.error('Error creating output playlist:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
       addLog(`? Failed to create output playlist: ${errorMessage}`, 'error');
-      alert(`Failed to create playlist: ${errorMessage}`);
+      hostNotice(`Failed to create playlist: ${errorMessage}`);
     }
   }, [songList, roomId, mixPlaylistSelection, addLog]);
 
@@ -11739,17 +11763,17 @@ const HostView: React.FC = () => {
       // still briefly look "playing" — allow switching prep when that round is already done.
       const betweenRoundsAfterBingo = curRound?.status === 'completed';
       if (gameState === 'playing' && !betweenRoundsAfterBingo) {
-        window.alert('End or pause the live game before switching which round you are prepping.');
+        hostNotice('End or pause the live game before switching which round you are prepping.');
         return;
       }
       const round = eventRoundsRef.current[roundIndex];
       if (!round || !(round.playlistIds || []).length) {
-        window.alert('Add playlists to this round first.');
+        hostNotice('Add playlists to this round first.');
         return;
       }
       const ok = applyRoundPlaylistsToMixSelection(round);
       if (!ok) {
-        window.alert(
+        hostNotice(
           'No playlists from this round matched your library. Use Connection to refresh, or re-drag playlists from the library into this bucket.',
         );
         return;
@@ -11876,23 +11900,23 @@ const HostView: React.FC = () => {
 
   const handleSaveRoundAtIndex = async (roundIndex: number): Promise<boolean> => {
     if (!socket || !roomId) {
-      window.alert('Connect to the room first.');
+      hostNotice('Connect to the room first.');
       return false;
     }
     const round0 = eventRoundsRef.current[roundIndex];
     if (!round0 || !(round0.playlistIds || []).length) {
-      window.alert('Assign at least one playlist to this round before saving.');
+      hostNotice('Assign at least one playlist to this round before saving.');
       return false;
     }
     const savePlaylistCount = (round0.playlistIds || []).length;
     if (!isValidRoundPlaylistCount(savePlaylistCount)) {
-      window.alert(roundPlaylistCountError(savePlaylistCount));
+      hostNotice(roundPlaylistCountError(savePlaylistCount));
       return false;
     }
 
     const mixRows = resolveMixPlaylistRowsForRound(round0);
     if (!mixRows || mixRows.length !== (round0.playlistIds || []).length) {
-      window.alert(
+      hostNotice(
         `Could not resolve all playlists for ${round0.name} (${mixRows?.length ?? 0} of ${(round0.playlistIds || []).length}). Open Rounds → Tempo Library (refresh if needed), confirm each pack is still listed, then re-add any missing playlist to this round and Save again.`,
       );
       addLog(
@@ -11994,7 +12018,7 @@ const HostView: React.FC = () => {
             playlists: mixRows,
           });
           if (listToSend.length === 0) {
-            window.alert(
+            hostNotice(
               'No songs could be loaded from this round\'s playlists. Check Spotify / YouTube under Connection, then try Save round again.',
             );
             addLog('Save round: no tracks loaded (live/local path).', 'warn');
@@ -12021,7 +12045,7 @@ const HostView: React.FC = () => {
         const orderReady = await ensureFinalizedOrderFromServer(saveMixKey);
         const fo = finalizedOrderRef.current;
         if (!orderReady || !fo || fo.length === 0) {
-          window.alert(
+          hostNotice(
             'The server did not send the finalized playback order in time. Wait until you see “Finalized order received” in the activity log, or tap Finalize mix again, then Save round. Saved rounds must match projector/host playback order, not the longer prep list.',
           );
           addLog('Save round: no finalized playback order after replay request.', 'warn');
@@ -12054,7 +12078,7 @@ const HostView: React.FC = () => {
           filteredSongs.length === 0
             ? ' If Spotify is temporarily unavailable, cached tracks are used when possible — wait a moment and try Save again (no need to reconnect Spotify).'
             : '';
-        window.alert(
+        hostNotice(
           `Only ${filteredSongs.length} of ${need} card-ready tracks loaded for this round. Spotify-listed playlist totals only count once tracks are loaded and deduped.${stalePoolHint}${transientHint} Add playlists or save again after tracks finish loading.`,
         );
         return false;
@@ -12203,11 +12227,11 @@ const HostView: React.FC = () => {
   const handleStartRound = useCallback((roundIndex: number) => {
     const round = eventRounds[roundIndex];
     if (!round || round.playlistIds.length === 0) {
-      alert('Please select at least one playlist for this round first.');
+      hostNotice('Please select at least one playlist for this round first.');
       return;
     }
     if (!isValidRoundPlaylistCount(round.playlistIds.length)) {
-      alert(roundPlaylistCountError(round.playlistIds.length));
+      hostNotice(roundPlaylistCountError(round.playlistIds.length));
       return;
     }
 
@@ -12541,13 +12565,13 @@ const HostView: React.FC = () => {
 
     const round = eventRoundsRef.current[nextIndex];
     if (!round || !(round.playlistIds || []).length) {
-      window.alert('Add playlists to the next round first.');
+      hostNotice('Add playlists to the next round first.');
       return;
     }
 
     const mixRows = resolveMixPlaylistRowsForRound(round);
     if (!mixRows) {
-      window.alert(
+      hostNotice(
         'No playlists from the next planned round matched your library. Use Connection to refresh, or re-drag playlists from the library into that bucket.',
       );
       return;
@@ -12576,23 +12600,23 @@ const HostView: React.FC = () => {
     const appleOnlyRound = mixRows.length > 0 && mixRows.every((p) => p.appleMusic === true);
     const hasAnyAppleRound = mixRows.some((p) => p.appleMusic === true);
     if (hasAnyAppleRound && !appleOnlyRound) {
-      window.alert(
+      hostNotice(
         'Apple Music v1 supports Apple-only rounds. Remove Spotify/YouTube playlists from this mix, or use those sources alone.',
       );
       return;
     }
     if (appleOnlyRound && !appleMusicConnected) {
-      window.alert('Apple Music is not connected. Open Settings → Playback & connections and connect Apple Music first.');
+      hostNotice('Apple Music is not connected. Open Settings → Playback & connections and connect Apple Music first.');
       return;
     }
     if (!simulateSpotifyPlayback && needsHostSpotifyForRound && !isSpotifyConnected) {
-      window.alert('Spotify is not connected. Open Settings → Playback & connections and connect Spotify first.');
+      hostNotice('Spotify is not connected. Open Settings → Playback & connections and connect Spotify first.');
       return;
     }
     if (!simulateSpotifyPlayback && needsHostSpotifyForRound && !selectedDevice) {
       connectionModalOpenedByUserRef.current = false;
       setShowConnectionModal(true);
-      window.alert(
+      hostNotice(
         'Please select a Spotify playback device first.\n\nPick a device under Playback device in the Connection panel (also under Settings), or open Spotify on your target device and tap Refresh devices.',
       );
       return;
@@ -12600,7 +12624,7 @@ const HostView: React.FC = () => {
     if (!simulateSpotifyPlayback && needsHostSpotifyForRound && playbackDeviceNotInList) {
       connectionModalOpenedByUserRef.current = false;
       setShowConnectionModal(true);
-      window.alert(
+      hostNotice(
         'Your selected Spotify device is not available right now. Open Spotify on that device, tap Refresh devices in Connection, and pick it again.',
       );
       return;
@@ -12608,7 +12632,7 @@ const HostView: React.FC = () => {
 
     const loaded = applyRoundPlaylistsToMixSelection(round);
     if (!loaded) {
-      window.alert(
+      hostNotice(
         'No playlists from the next planned round matched your library. Use Connection to refresh, or re-drag playlists from the library into that bucket.',
       );
       return;
