@@ -2234,6 +2234,16 @@ const PublicDisplay: React.FC = () => {
      *  round-display-meta may force-apply (server already keeps live-play names locked to columns). */
     const applyPlaylistNamesFromDisplayMeta = (names: unknown, opts?: { force?: boolean }) => {
       if (!Array.isArray(names)) return;
+      const sliced = names.slice(0, 5).map((name) => String(name ?? ''));
+      const trimmed = sliced.filter((name) => name.trim()).length;
+      if (!trimmed) return;
+      // A single title is the 1×75 bar. Don't let leftover 5×15 columns block it.
+      if (trimmed !== 5) {
+        setFiveBy15Columns(null);
+        fiveBy15ColumnsRef.current = null;
+        setPlaylistNames(sliced.filter((name) => name.trim()));
+        return;
+      }
       if (
         !opts?.force &&
         fiveBy15ColumnsRef.current &&
@@ -2241,8 +2251,6 @@ const PublicDisplay: React.FC = () => {
       ) {
         return;
       }
-      const sliced = names.slice(0, 5).map((name) => String(name ?? ''));
-      if (!sliced.some((name) => name.trim())) return;
       setPlaylistNames(sliced);
     };
 
@@ -2775,12 +2783,10 @@ const PublicDisplay: React.FC = () => {
         }
 
         if (nameN === 1 && Array.isArray(data?.names)) {
-          setPlaylistNames(data.names);
-        } else if (nameN > 1) {
-          setPlaylistNames([]);
-        } else {
+          setPlaylistNames(data.names.map((name: unknown) => String(name ?? '')));
+        } else if (nameN !== 5) {
           setPlaylistNames((prev) =>
-            prev.filter((label) => String(label || '').trim()).length === 5 ? [] : prev,
+            prev.filter((label) => String(label || '').trim()).length === 1 ? prev : prev,
           );
         }
       }

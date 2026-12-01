@@ -4332,6 +4332,47 @@ function fiveByFifteenColumnsMatchCurrentDeck(room) {
   return hit >= Math.ceil(deckIds.length * 0.8);
 }
 
+function singlePlaylistTitle(list) {
+  if (!Array.isArray(list) || list.length !== 1) return '';
+  const row = list[0];
+  if (typeof row === 'string') return row.trim();
+  return String(row?.name || '').trim();
+}
+
+/** Title for the 1×75 bar: the one playlist, not the previous round's five categories. */
+function oneBy75HeaderName(room) {
+  if (!room) return '';
+  const current = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames).filter((name) =>
+    String(name || '').trim(),
+  );
+  if (current.length === 1) return current[0];
+  const fromLists =
+    singlePlaylistTitle(room.playlists) || singlePlaylistTitle(room.finalizedPlaylists);
+  if (fromLists) return fromLists;
+  const deck = []
+    .concat(Array.isArray(room.playlistSongs) ? room.playlistSongs : [])
+    .concat(Array.isArray(room.finalizedSongs) ? room.finalizedSongs : []);
+  const counts = new Map();
+  for (const song of deck) {
+    const name = String(song?.sourcePlaylistName || song?.originPlaylistName || '').trim();
+    if (!name) continue;
+    counts.set(name, (counts.get(name) || 0) + 1);
+  }
+  let best = '';
+  let bestN = 0;
+  let total = 0;
+  for (const [name, n] of counts) {
+    total += n;
+    if (n > bestN) {
+      best = name;
+      bestN = n;
+    }
+  }
+  if (best && total > 0 && bestN >= Math.ceil(total * 0.8)) return best;
+  const roundName = sanitizeRoundNameText(room.currentRoundName || '');
+  return roundName || '';
+}
+
 /** Drop a previous round's 5×15 columns when the songs on the room are a different mix. */
 function clearStaleFiveByFifteenIfDeckMoved(room) {
   if (!room || !fiveByFifteenColumnIdSet(room)) return false;
@@ -4342,8 +4383,9 @@ function clearStaleFiveByFifteenIfDeckMoved(room) {
   room.fiveByFifteenPlaylistNames = null;
   room.fiveByFifteenMeta = null;
   const current = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames);
-  if (playlistNamesEqualIgnoreOrder(current, staleNames)) {
-    room.currentRoundPlaylistNames = [];
+  if (playlistNamesEqualIgnoreOrder(current, staleNames) || current.filter((name) => name.trim()).length !== 1) {
+    const title = oneBy75HeaderName({ ...room, currentRoundPlaylistNames: [] });
+    room.currentRoundPlaylistNames = title ? [title] : [];
   }
   routineServerLog('🧹 Cleared stale 5×15 columns — current deck is not that mix');
   return true;
@@ -12010,23 +12052,8 @@ function showDeckFromFinalizedOrder(room, deckSource) {
 }
 
 function playlistNamesForOneBy75Emit(room) {
-  if (!room) return [];
-  const current = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames).filter((name) =>
-    String(name || '').trim(),
-  );
-  // One title over the carousel. Five names are 5×15 categories and must not ride along.
-  if (current.length === 1) return current;
-  const pl =
-    Array.isArray(room.finalizedPlaylists) && room.finalizedPlaylists.length > 0
-      ? room.finalizedPlaylists
-      : Array.isArray(room.playlists)
-        ? room.playlists
-        : [];
-  if (pl.length === 1) {
-    const name = String(pl[0]?.name || '').trim();
-    return name ? [name] : [];
-  }
-  return [];
+  const title = oneBy75HeaderName(room);
+  return title ? [title] : [];
 }
 
 function emitOneBy75Pool(roomId, room) {
