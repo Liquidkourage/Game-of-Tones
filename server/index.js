@@ -12721,9 +12721,21 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
       const preservedCards = playerBingoCards.asBingoCardList(
         options.preservedCardsByPlayer?.get(playerId),
       );
+      const columnPoolsForAlignment = perListGloballyUnique.map((pl) => pl.songs || []);
+      const savedColumnsAligned =
+        mode !== '5x15' ||
+        preservedCards.every((card) =>
+          requestCardPlacement.cardSquaresRespectPlaylistColumns(card, columnPoolsForAlignment),
+        );
+      if (preservedCards.length && !savedColumnsAligned) {
+        routineServerLog(
+          `♻️ Saved card for ${player.name} does not match playlist columns — dealing a new card`,
+        );
+      }
       if (
         preservedCards.length &&
-        preservedCards.every((card) => bingoCardMatchesCurrentRoundPool(room, card))
+        preservedCards.every((card) => bingoCardMatchesCurrentRoundPool(room, card)) &&
+        savedColumnsAligned
       ) {
         preservedCards.forEach(resetBingoCardMarks);
         storePlayerBingoCards(room, playerId, player, preservedCards);
@@ -12858,15 +12870,13 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
                 }
               }
             }
-            // 5×15: still seed requests into random flat slots after geometry pick.
             if (playerRequestSongs.length > 0) {
-              pick25 = requestCardPlacement.buildPickWithGuaranteedRequests(
-                pick25.concat(
-                  playerRequestSongs.filter((s) => !pick25.some((p) => p && p.id === s.id)),
-                ),
+              pick25 = requestCardPlacement.placeRequestsKeepingFiveByFifteenColumns(
+                pick25,
+                perListGloballyUnique.map((pl) => pl.songs || []),
                 playerRequestSongs,
-                songsNeededPerCard,
                 properShuffle,
+                useFreeSpace,
               );
             }
           } else {
@@ -12882,6 +12892,16 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
                 )
               : properShuffle(pool).slice(0, songsNeededPerCard);
           }
+        } else if (playerRequestSongs.length > 0 && mode === '5x15') {
+          // Keep the request inside its playlist column. A flat shuffle puts this
+          // one player's songs under the wrong column headers.
+          pick25 = requestCardPlacement.placeRequestsKeepingFiveByFifteenColumns(
+            pick25,
+            perListGloballyUnique.map((pl) => pl.songs || []),
+            playerRequestSongs,
+            properShuffle,
+            useFreeSpace,
+          );
         } else if (playerRequestSongs.length > 0) {
           // First card: rebuild from full pool so requests land in random slots (not bottom swaps).
           if (mode === '1x75') {
@@ -13813,32 +13833,38 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
       lateJoinRequestPool,
     );
     if (lateJoinRequestSongs.length > 0) {
-      // Preload request songs into random slots, then fill from the full pool
-      // (not end-swap on an already-sliced pick — that clustered requests at the bottom).
-      let lateJoinDealPool;
-      if (mode === '1x75') {
-        lateJoinDealPool = (room.oneBySeventyFivePool || [])
-          .map((x) => perListGloballyUnique[0]?.songs?.find((sg) => sg.id === x.id))
-          .filter(Boolean);
-        if (lateJoinDealPool.length < songsNeededPerCard) {
-          lateJoinDealPool = Array.from(lateJoinRequestPool.values());
-        }
-      } else if (mode === '5x15') {
-        lateJoinDealPool = chosen25.concat(
-          lateJoinRequestSongs.filter((s) => !chosen25.some((p) => p && p.id === s.id)),
+      if (mode === '5x15') {
+        chosen25 = requestCardPlacement.placeRequestsKeepingFiveByFifteenColumns(
+          chosen25,
+          perListGloballyUnique.map((pl) => pl.songs || []),
+          lateJoinRequestSongs,
+          properShuffle,
+          useFreeSpace,
         );
       } else {
-        lateJoinDealPool = buildGlobalPool();
-        if (lateJoinDealPool.length < songsNeededPerCard) {
-          lateJoinDealPool = Array.from(lateJoinRequestPool.values());
+        // Preload request songs into random slots, then fill from the full pool
+        // (not end-swap on an already-sliced pick — that clustered requests at the bottom).
+        let lateJoinDealPool;
+        if (mode === '1x75') {
+          lateJoinDealPool = (room.oneBySeventyFivePool || [])
+            .map((x) => perListGloballyUnique[0]?.songs?.find((sg) => sg.id === x.id))
+            .filter(Boolean);
+          if (lateJoinDealPool.length < songsNeededPerCard) {
+            lateJoinDealPool = Array.from(lateJoinRequestPool.values());
+          }
+        } else {
+          lateJoinDealPool = buildGlobalPool();
+          if (lateJoinDealPool.length < songsNeededPerCard) {
+            lateJoinDealPool = Array.from(lateJoinRequestPool.values());
+          }
         }
+        chosen25 = requestCardPlacement.buildPickWithGuaranteedRequests(
+          lateJoinDealPool,
+          lateJoinRequestSongs,
+          songsNeededPerCard,
+          properShuffle,
+        );
       }
-      chosen25 = requestCardPlacement.buildPickWithGuaranteedRequests(
-        lateJoinDealPool,
-        lateJoinRequestSongs,
-        songsNeededPerCard,
-        properShuffle,
-      );
     }
 
     const card = {

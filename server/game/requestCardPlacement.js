@@ -170,6 +170,108 @@ function ensurePlayerRequestSongsOnPick(pickSongs, mustHaveSongs, songsNeeded, s
   return buildPickWithGuaranteedRequests(pickSongs, mustHaveSongs, songsNeeded, shuffleFn);
 }
 
+/** Flat pick index → playlist column, matching the 5×15 card fill (free center skipped). */
+function fiveByFifteenFlatLayout(useFreeSpace) {
+  const columnOfIndex = [];
+  const indexesByColumn = [[], [], [], [], []];
+  let fi = 0;
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 5; col++) {
+      if (useFreeSpace && row === 2 && col === 2) continue;
+      columnOfIndex[fi] = col;
+      indexesByColumn[col].push(fi);
+      fi++;
+    }
+  }
+  return { columnOfIndex, indexesByColumn, length: fi };
+}
+
+/**
+ * Place approved requests onto an already column-ordered 5×15 pick.
+ * Each request replaces a song in its own playlist column. A flat shuffle
+ * would put that player's songs under the wrong column headers.
+ *
+ * @param {object[]} pickSongs row-major card songs (24 with free space, 25 without)
+ * @param {object[][]} columnPools five playlist pools, display order left to right
+ * @param {object[]} mustHaveSongs
+ * @param {(arr: any[]) => any[]} [shuffleFn]
+ * @param {boolean} [useFreeSpace]
+ */
+function placeRequestsKeepingFiveByFifteenColumns(
+  pickSongs,
+  columnPools,
+  mustHaveSongs,
+  shuffleFn,
+  useFreeSpace,
+) {
+  const free = useFreeSpace !== false;
+  const layout = fiveByFifteenFlatLayout(free);
+  const pick = Array.isArray(pickSongs) ? pickSongs.slice() : [];
+  if (pick.length !== layout.length) return pick;
+  const shuffle = typeof shuffleFn === 'function' ? shuffleFn : defaultShuffle;
+  const pools = Array.isArray(columnPools) ? columnPools : [];
+  const idToCol = new Map();
+  const songById = new Map();
+  pools.forEach((pool, ci) => {
+    for (const song of pool || []) {
+      if (!song || !song.id) continue;
+      const id = String(song.id);
+      if (idToCol.has(id)) continue;
+      idToCol.set(id, ci);
+      songById.set(id, song);
+    }
+  });
+
+  const placed = new Set();
+  for (const song of Array.isArray(mustHaveSongs) ? mustHaveSongs : []) {
+    if (!song || !song.id) continue;
+    const id = String(song.id);
+    if (placed.has(id)) continue;
+    placed.add(id);
+    const col = idToCol.get(id);
+    if (col == null || col < 0 || col > 4) continue;
+    const existing = pick.findIndex((s) => s && String(s.id) === id);
+    if (existing >= 0 && layout.columnOfIndex[existing] === col) continue;
+    if (existing >= 0) continue;
+    const openSlots = layout.indexesByColumn[col].filter((idx) => {
+      const occupant = pick[idx];
+      const occupantId = occupant && occupant.id ? String(occupant.id) : '';
+      return !placed.has(occupantId);
+    });
+    if (!openSlots.length) continue;
+    const slot = shuffle(openSlots)[0];
+    pick[slot] = songById.get(id) || song;
+  }
+  return pick;
+}
+
+/**
+ * True when every non-free square's song belongs to that square's playlist column.
+ * A card that only matches the 75-song pool can still be scrambled across columns.
+ */
+function cardSquaresRespectPlaylistColumns(card, columnPools) {
+  const pools = Array.isArray(columnPools) ? columnPools : [];
+  if (pools.length !== 5) return true;
+  if (!card?.squares?.length) return false;
+  const sets = pools.map((pool) => {
+    const ids = new Set();
+    for (const song of pool || []) {
+      if (song && song.id) ids.add(String(song.id));
+    }
+    return ids;
+  });
+  for (const sq of card.squares) {
+    if (!sq || sq.isFreeSpace) continue;
+    const sid = sq.songId;
+    if (!sid || sid === 'FREE' || sid === '__FREE_SPACE__') continue;
+    const m = String(sq.position || '').match(/^(\d)-(\d)$/);
+    if (!m) return false;
+    const col = Number(m[2]);
+    if (!sets[col] || !sets[col].has(String(sid))) return false;
+  }
+  return true;
+}
+
 module.exports = {
   formatRequestedByLabel,
   buildRequestAttributionBySongId,
@@ -178,4 +280,6 @@ module.exports = {
   approvedRequestSongsForPlayer,
   buildPickWithGuaranteedRequests,
   ensurePlayerRequestSongsOnPick,
+  placeRequestsKeepingFiveByFifteenColumns,
+  cardSquaresRespectPlaylistColumns,
 };

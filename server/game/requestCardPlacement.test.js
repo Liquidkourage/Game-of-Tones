@@ -6,6 +6,8 @@ const {
   applyRequestAttributionToSong,
   approvedRequestSongsForPlayer,
   buildPickWithGuaranteedRequests,
+  placeRequestsKeepingFiveByFifteenColumns,
+  cardSquaresRespectPlaylistColumns,
 } = require('./requestCardPlacement');
 
 describe('formatRequestedByLabel', () => {
@@ -122,5 +124,85 @@ describe('approvedRequestSongsForPlayer + buildPickWithGuaranteedRequests', () =
     assert.equal(pick.filter((s) => s.id === 'c').length, 1);
     // reverse slotOrder → must lands at last index, not always index 0 of a post-hoc swap-from-end
     assert.ok(pick.some((s) => s.id === 'c'));
+  });
+});
+
+function columnOrderedPick(pools, useFreeSpace) {
+  const columns = pools.map((pool, col) => {
+    const need = useFreeSpace && col === 2 ? 4 : 5;
+    return pool.slice(0, need);
+  });
+  const pick = [];
+  for (let row = 0; row < 5; row++) {
+    for (let col = 0; col < 5; col++) {
+      if (useFreeSpace && row === 2 && col === 2) continue;
+      if (useFreeSpace && col === 2) {
+        const idxInCol = row < 2 ? row : row - 1;
+        pick.push(columns[2][idxInCol]);
+      } else {
+        pick.push(columns[col][row]);
+      }
+    }
+  }
+  return pick;
+}
+
+describe('5×15 request placement keeps playlist columns', () => {
+  const identityShuffle = (arr) => arr.slice();
+  const pools = [0, 1, 2, 3, 4].map((col) =>
+    Array.from({ length: 6 }, (_, i) => ({ id: `c${col}-${i}`, name: `${col}-${i}` })),
+  );
+
+  it('swaps a request into its own column and leaves the other columns alone', () => {
+    const before = columnOrderedPick(pools, true);
+    const otherColumns = before.filter((song) => !String(song.id).startsWith('c0-')).map((s) => s.id);
+    const pick = placeRequestsKeepingFiveByFifteenColumns(
+      before,
+      pools,
+      [{ id: 'c0-5', name: '0-5' }],
+      identityShuffle,
+      true,
+    );
+    assert.equal(pick.length, 24);
+    assert.equal(pick[0].id, 'c0-5');
+    assert.deepEqual(
+      pick.filter((song) => !String(song.id).startsWith('c0-')).map((s) => s.id),
+      otherColumns,
+    );
+    pick.forEach((song, idx) => {
+      const col = song.id[1];
+      const expectedCol = [0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4][idx];
+      assert.equal(Number(col), expectedCol, `index ${idx}`);
+    });
+  });
+
+  it('does not move a request that is already in the right column', () => {
+    const before = columnOrderedPick(pools, true);
+    const pick = placeRequestsKeepingFiveByFifteenColumns(
+      before,
+      pools,
+      [{ id: 'c3-2', name: '3-2' }],
+      identityShuffle,
+      true,
+    );
+    assert.deepEqual(pick.map((s) => s.id), before.map((s) => s.id));
+  });
+
+  it('rejects a saved card whose songs sit in the wrong playlist column', () => {
+    const aligned = {
+      squares: [
+        { position: '0-0', songId: 'c0-0' },
+        { position: '0-1', songId: 'c1-0' },
+        { position: '2-2', songId: 'FREE', isFreeSpace: true },
+      ],
+    };
+    const scrambled = {
+      squares: [
+        { position: '0-0', songId: 'c1-0' },
+        { position: '2-2', songId: 'FREE', isFreeSpace: true },
+      ],
+    };
+    assert.equal(cardSquaresRespectPlaylistColumns(aligned, pools), true);
+    assert.equal(cardSquaresRespectPlaylistColumns(scrambled, pools), false);
   });
 });
