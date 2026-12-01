@@ -964,11 +964,11 @@ body {
   align-self: flex-start;
 }
 
-/* Corner bingo ball. Fixed size, out of flow, so it cannot grow to the card height. */
+/* Corner bingo ball. Flush to the card corner, out of flow. */
 .App .public-display .call-num-ball {
   position: absolute;
-  top: 4px;
-  left: 4px;
+  top: 0;
+  left: 0;
   z-index: 6;
   width: 32px;
   height: 32px;
@@ -979,19 +979,20 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   border-radius: 50%;
-  border: 2px solid rgba(0, 0, 0, 0.55);
   background: #00e887;
   color: #042016;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.55);
 }
 
 .App .public-display .call-num-ball__digit {
-  font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
+  font-family: 'Atkinson Hyperlegible', 'Segoe UI', sans-serif;
   font-weight: 700;
-  font-size: 28px;
-  line-height: 1;
+  font-size: 21px;
+  line-height: 0.8;
   letter-spacing: 0;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 .App .public-display .call-num-of {
