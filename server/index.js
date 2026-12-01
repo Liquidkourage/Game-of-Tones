@@ -81,6 +81,10 @@ const {
   defaultStageLabel,
   ladderFromLegacyRoom,
 } = require('./game/patternPrizeLadder');
+const {
+  applyBingoApprovalAwards,
+  markCardDisqualifiedStages,
+} = require('./game/applyPrizeLadderApproval');
 const callState = require('./game/callState');
 
 /** Host-facing bingo patterns; `blackout` incoming values normalize to `full_card`. */
@@ -4357,15 +4361,6 @@ function publicDisplayRoomStateExtras(room) {
     sponsorScreen: sponsorScreenForClient(room),
     ...(ladder && ladder.length >= 2 ? { patternPrizeLadder: ladder } : {}),
   };
-}
-
-function markCardDisqualifiedStages(card, stageIds) {
-  if (!card || !Array.isArray(stageIds) || stageIds.length === 0) return;
-  if (!Array.isArray(card.disqualifiedStageIds)) card.disqualifiedStageIds = [];
-  for (const id of stageIds) {
-    const s = String(id || '').trim();
-    if (s && !card.disqualifiedStageIds.includes(s)) card.disqualifiedStageIds.push(s);
-  }
 }
 
 function snippetElapsedMsForRoom(room) {
@@ -8966,92 +8961,24 @@ io.on('connection', (socket) => {
         };
       }
       
-      // Store round winner(s) before display events
-      if (!room.roundWinners) room.roundWinners = [];
-      const winnerRoundName =
-        sanitizeRoundNameText(room.currentRoundName || '') ||
-        `Round ${(room.roundWinners.length || 0) + 1}`;
-      // Keep one board round number for award-and-continue (multiple winners, same round).
-      if (typeof room.liveNightBoardRoundNumber !== 'number') {
-        room.liveNightBoardRoundNumber = (room.roundWinners.length || 0) + 1;
-      }
-
-      const ladderActive = ladderIsActive(room);
-      const awardedStageIds = [];
-      if (ladderActive && matchedStages.length > 0) {
-        const atMs = Date.now();
-        for (const match of matchedStages) {
-          const stage = (room.patternPrizeLadder || []).find((s) => s && s.id === match.id);
-          if (!stage || stage.claimedBy) continue;
-          stage.claimedBy = {
-            playerName: player.name,
-            playerId: resolvedPlayerId,
-            avatar: typeof player.avatar === 'string' ? player.avatar : '',
-            ...(claimedCardId || sourceCard?.cardId
-              ? { cardId: String(claimedCardId || sourceCard.cardId) }
-              : {}),
-            atMs,
-          };
-          awardedStageIds.push(stage.id);
-          const stagePrize = sanitizeRoundPrizeText(stage.prize || match.prize || '');
-          const stageLabel = defaultStageLabel(stage);
-          room.roundWinners.push({
-            roundNumber: room.liveNightBoardRoundNumber,
-            playerName: player.name,
-            avatar: typeof player.avatar === 'string' ? player.avatar : '',
-            playerId: resolvedPlayerId,
-            timestamp: new Date(atMs).toISOString(),
-            continued: keepPlayingEarly === true,
-            stageId: stage.id,
-            stageLabel,
-            ...(stagePrize ? { prize: stagePrize } : {}),
-            roundName: `${winnerRoundName} · ${stageLabel}`,
-          });
-        }
-        if (sourceCard) markCardDisqualifiedStages(sourceCard, awardedStageIds);
-      } else {
-        const winnerPrize = sanitizeRoundPrizeText(room.currentRoundPrize || '');
-        room.roundWinners.push({
-          roundNumber: room.liveNightBoardRoundNumber,
-          playerName: player.name,
-          avatar: typeof player.avatar === 'string' ? player.avatar : '',
-          playerId: resolvedPlayerId,
-          timestamp: new Date().toISOString(),
-          continued: keepPlayingEarly === true,
-          ...(winnerPrize ? { prize: winnerPrize } : {}),
-          ...(winnerRoundName ? { roundName: winnerRoundName } : {}),
-        });
-      }
-
-      const stagesRemain =
-        ladderActive && !allLadderStagesClaimed(room.patternPrizeLadder);
-      // Host force-end always ends; otherwise auto-continue while stages remain.
-      let keepPlaying = continueRound === true;
-      if (ladderActive && stagesRemain && keepPlayingEarly) {
-        keepPlaying = true;
-      }
-      if (ladderActive && !stagesRemain) {
-        keepPlaying = false;
-      }
-
-      const displayPrize =
-        awardedStageIds.length > 0
-          ? (room.patternPrizeLadder || [])
-              .filter((s) => awardedStageIds.includes(s.id))
-              .map((s) => sanitizeRoundPrizeText(s.prize || '') || defaultStageLabel(s))
-              .filter(Boolean)
-              .join(' · ')
-          : sanitizeRoundPrizeText(room.currentRoundPrize || '');
-      const awardedStageSummaries =
-        awardedStageIds.length > 0
-          ? (room.patternPrizeLadder || [])
-              .filter((s) => awardedStageIds.includes(s.id))
-              .map((s) => ({
-                id: s.id,
-                label: defaultStageLabel(s),
-                prize: sanitizeRoundPrizeText(s.prize || ''),
-              }))
-          : [];
+      // Store round winner(s) + claim ladder stages (testable helper).
+      const awardResult = applyBingoApprovalAwards(room, {
+        player,
+        playerId: resolvedPlayerId,
+        matchedStages,
+        continueRound: keepPlayingEarly,
+        sourceCard,
+        claimedCardId: claimedCardId || sourceCard?.cardId || null,
+      });
+      const {
+        ladderActive,
+        keepPlaying,
+        stagesRemain,
+        awardedStageIds,
+        awardedStageSummaries,
+        displayPrize,
+        winnerRoundName,
+      } = awardResult;
 
       // Approval shows the winner card only — winners list waits until the host advances.
       clearNightBoardAutoHideTimer(room);
