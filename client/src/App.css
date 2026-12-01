@@ -970,8 +970,8 @@ body {
   top: 4px;
   left: 4px;
   z-index: 6;
-  width: 46px;
-  height: 46px;
+  width: 32px;
+  height: 32px;
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -988,7 +988,7 @@ body {
 .App .public-display .call-num-ball__digit {
   font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
   font-weight: 700;
-  font-size: 22px;
+  font-size: 28px;
   line-height: 1;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
