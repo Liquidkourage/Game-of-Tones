@@ -118,6 +118,7 @@ if (process.env.DATABASE_URL) {
     ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false
   });
   routineServerLog('🗄️ Database connection initialized');
+  playerAvatarStore.bindPlayerAvatarDb(db);
 } else {
   routineServerLog('⚠️ No DATABASE_URL found - using file-based storage (not persistent on Railway)');
 }
@@ -2365,6 +2366,7 @@ async function initializeDatabase() {
     await hostPreferencesStore.ensureHostPreferencesTable(db);
     await playersStore.ensurePlayerTables(db);
     await playerAccountsStore.ensurePlayerAccountTables(db);
+    await playerAvatarStore.ensureAvatarBlobTable(db);
     await liveRoomsStore.ensureLiveRoomsTable(db);
     await db.query(`
       CREATE TABLE IF NOT EXISTS host_spotify_playlist_list_cache (

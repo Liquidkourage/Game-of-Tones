@@ -26,6 +26,8 @@ export type PlayerRoundHistory = {
   bingoWon: boolean;
   startedAt?: string | null;
   endedAt?: string | null;
+  /** Rounds in this room on the same night. */
+  roundCount?: number;
 };
 
 export type PlayerAchievement = {

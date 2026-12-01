@@ -3,8 +3,56 @@
  * Served same-origin under /api/player-avatar/:digest (venue-logo pattern).
  *
  * Disable disk cache: TEMPO_PLAYER_AVATAR_CACHE=0
- * Storage: TEMPO_PLAYER_AVATAR_DIR (default: <cwd>/data/player-avatars)
+ * Storage: Postgres `player_avatar_blobs` (survives Railway redeploys) plus a
+ * disk cache at TEMPO_PLAYER_AVATAR_DIR (default: <cwd>/data/player-avatars).
  */
+
+let avatarDb = null;
+
+function bindPlayerAvatarDb(db) {
+  avatarDb = db || null;
+}
+
+async function ensureAvatarBlobTable(db) {
+  const pool = db || avatarDb;
+  if (!pool) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS player_avatar_blobs (
+      digest TEXT PRIMARY KEY,
+      content_type TEXT NOT NULL,
+      bytes BYTEA NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+}
+
+async function upsertAvatarBlob(digest, contentType, buf) {
+  if (!avatarDb || !digest || !buf) return false;
+  await avatarDb.query(
+    `INSERT INTO player_avatar_blobs (digest, content_type, bytes)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (digest) DO UPDATE
+       SET content_type = EXCLUDED.content_type,
+           bytes = EXCLUDED.bytes`,
+    [digest, contentType, buf],
+  );
+  return true;
+}
+
+async function readAvatarBlob(digest) {
+  if (!avatarDb || !digest) return null;
+  const r = await avatarDb.query(
+    `SELECT content_type, bytes FROM player_avatar_blobs WHERE digest = $1`,
+    [digest],
+  );
+  const row = r.rows[0];
+  if (!row || row.bytes == null) return null;
+  const bytes = Buffer.isBuffer(row.bytes) ? row.bytes : Buffer.from(row.bytes);
+  if (!bytes.length) return null;
+  const contentType = normalizeContentType(row.content_type);
+  if (!ALLOWED_CT.has(contentType)) return null;
+  return { contentType, bytes };
+}
 
 const fs = require('fs').promises;
 const fssync = require('fs');
@@ -235,7 +283,6 @@ function parseDataUrl(dataUrl) {
 }
 
 async function writeAvatarBytes(buf, contentType, sourceLabel) {
-  if (cacheDisabled()) throw new Error('player-avatar: storage disabled');
   if (!buf || buf.length === 0 || buf.length > MAX_BYTES) {
     throw new Error('player-avatar: invalid size');
   }
@@ -244,39 +291,57 @@ async function writeAvatarBytes(buf, contentType, sourceLabel) {
   if (!ALLOWED_CT.has(ct)) throw new Error('player-avatar: not a raster image');
 
   const digest = crypto.createHash('sha256').update(buf).digest('hex').slice(0, 32);
+  const publicPath = `/api/player-avatar/${digest}`;
+
+  let storedInDb = false;
+  try {
+    storedInDb = await upsertAvatarBlob(digest, ct, buf);
+  } catch (e) {
+    console.warn('[player-avatar] db write', e?.message || e);
+  }
+
+  if (cacheDisabled()) {
+    if (storedInDb) return publicPath;
+    throw new Error('player-avatar: storage disabled');
+  }
+
   const root = cacheRootDir();
   const binPath = path.join(root, `${digest}.bin`);
   const metaPath = path.join(root, `${digest}.json`);
-  const publicPath = `/api/player-avatar/${digest}`;
 
   if (fssync.existsSync(binPath) && fssync.existsSync(metaPath)) {
     return publicPath;
   }
 
-  await fs.mkdir(root, { recursive: true });
-  const meta = {
-    sourceLabel: String(sourceLabel || '').slice(0, 200),
-    contentType: ct,
-    bytes: buf.length,
-    cachedAt: new Date().toISOString(),
-    ext: extForContentType(ct),
-  };
-  const tmpBase = path.join(root, `.tmp-${digest}-${process.pid}-${Date.now()}`);
-  const tmpBin = `${tmpBase}.bin`;
-  const tmpMeta = `${tmpBase}.json`;
-  await fs.writeFile(tmpBin, buf);
-  await fs.writeFile(tmpMeta, JSON.stringify(meta), 'utf8');
   try {
-    await fs.rename(tmpMeta, metaPath);
+    await fs.mkdir(root, { recursive: true });
+    const meta = {
+      sourceLabel: String(sourceLabel || '').slice(0, 200),
+      contentType: ct,
+      bytes: buf.length,
+      cachedAt: new Date().toISOString(),
+      ext: extForContentType(ct),
+    };
+    const tmpBase = path.join(root, `.tmp-${digest}-${process.pid}-${Date.now()}`);
+    const tmpBin = `${tmpBase}.bin`;
+    const tmpMeta = `${tmpBase}.json`;
+    await fs.writeFile(tmpBin, buf);
+    await fs.writeFile(tmpMeta, JSON.stringify(meta), 'utf8');
+    try {
+      await fs.rename(tmpMeta, metaPath);
+    } catch (e) {
+      await fs.unlink(tmpBin).catch(() => {});
+      throw e;
+    }
+    try {
+      await fs.rename(tmpBin, binPath);
+    } catch (e) {
+      await fs.unlink(metaPath).catch(() => {});
+      if (fssync.existsSync(binPath)) return publicPath;
+      throw e;
+    }
   } catch (e) {
-    await fs.unlink(tmpBin).catch(() => {});
-    throw e;
-  }
-  try {
-    await fs.rename(tmpBin, binPath);
-  } catch (e) {
-    await fs.unlink(metaPath).catch(() => {});
-    if (fssync.existsSync(binPath)) return publicPath;
+    if (storedInDb) return publicPath;
     throw e;
   }
   return publicPath;
@@ -349,6 +414,12 @@ function registerPlayerAvatarRoutes(app) {
       if (!/^[a-f0-9]{32}$/.test(digest)) {
         return res.status(400).send('bad digest');
       }
+      const stored = await readAvatarBlob(digest);
+      if (stored) {
+        res.setHeader('Content-Type', stored.contentType);
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return res.send(stored.bytes);
+      }
       const root = cacheRootDir();
       const binPath = path.join(root, `${digest}.bin`);
       const metaPath = path.join(root, `${digest}.json`);
@@ -361,7 +432,11 @@ function registerPlayerAvatarRoutes(app) {
       }
       res.setHeader('Content-Type', meta.contentType);
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      res.sendFile(path.resolve(binPath));
+      const diskBytes = await fs.readFile(binPath);
+      void upsertAvatarBlob(digest, meta.contentType, diskBytes).catch((err) => {
+        console.warn('[player-avatar] db backfill', err?.message || err);
+      });
+      res.send(diskBytes);
     } catch (e) {
       console.error('[player-avatar] serve', e?.message || e);
       res.status(500).send('error');
@@ -378,5 +453,7 @@ module.exports = {
   mirrorRemoteUrl,
   storeDataUrlOrBase64,
   registerPlayerAvatarRoutes,
+  bindPlayerAvatarDb,
+  ensureAvatarBlobTable,
   MAX_BYTES,
 };

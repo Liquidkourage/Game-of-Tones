@@ -214,6 +214,11 @@ function ladderForClient(ladder) {
     ...(s.label ? { label: s.label } : {}),
     prize: s.prize || '',
     ...(s.customPatternName ? { customPatternName: s.customPatternName } : {}),
+    ...(Array.isArray(s.customMask) && s.customMask.length ? { customMask: s.customMask } : {}),
+    ...(s.customMatchReverse ? { customMatchReverse: true } : {}),
+    ...(s.customMatchAllowRotation ? { customMatchAllowRotation: true } : {}),
+    ...(s.customMatchAllowMirror ? { customMatchAllowMirror: true } : {}),
+    ...(s.customMatchAnywhere ? { customMatchAnywhere: true } : {}),
     ...(s.claimedBy ? { claimedBy: { ...s.claimedBy } } : {}),
   }));
 }

@@ -191,10 +191,18 @@ async function listRecentRounds(db, playerUserId, limit = 15) {
   if (!db || playerUserId == null) return [];
   await ensurePlayerAccountTables(db);
   const r = await db.query(
-    `SELECT room_id, round_token, marks_count, bingo_called, bingo_won, started_at, ended_at
+    `SELECT room_id,
+            '' AS round_token,
+            COALESCE(SUM(marks_count), 0)::int AS marks_count,
+            COALESCE(BOOL_OR(bingo_called), false) AS bingo_called,
+            COALESCE(BOOL_OR(bingo_won), false) AS bingo_won,
+            MIN(started_at) AS started_at,
+            MAX(ended_at) AS ended_at,
+            COUNT(*)::int AS round_count
      FROM player_round_history
      WHERE player_user_id = $1
-     ORDER BY started_at DESC
+     GROUP BY room_id, ((started_at AT TIME ZONE 'America/Chicago')::date)
+     ORDER BY MAX(started_at) DESC NULLS LAST
      LIMIT $2`,
     [playerUserId, Math.min(50, Math.max(1, limit))]
   );
@@ -362,6 +370,7 @@ function roundHistoryPublicRow(row) {
     bingoWon: !!row.bingo_won,
     startedAt: row.started_at || null,
     endedAt: row.ended_at || null,
+    roundCount: Math.max(1, Number(row.round_count) || 1),
   };
 }
 

@@ -20,7 +20,12 @@ import PlayerAvatarPicker from './PlayerAvatarPicker';
 import PlayerPatternHint from './PlayerPatternHint';
 import { TitleHoverPopLayer, useTitlePop } from './TitleHoverPop';
 import PrizeLadderStrip from './PrizeLadderStrip';
-import { ladderIsActiveClient } from '../utils/patternPrizeLadder';
+import {
+  canonicalStagePattern,
+  ladderIsActiveClient,
+  openPrizeStages,
+  type PatternPrizeStage,
+} from '../utils/patternPrizeLadder';
 import {
   clearPlayerJoinIntent,
   clearPlayerSeat,
@@ -53,6 +58,44 @@ import {
   evaluateCustomPatternVisual,
   customMaskHighlightPositions,
 } from '../patternDefinitions';
+
+function stageMaskPositions(mask: boolean[][] | string[] | undefined): string[] {
+  if (!Array.isArray(mask) || mask.length === 0) return [];
+  if (typeof mask[0] === 'string') return (mask as string[]).map((pos) => String(pos));
+  const out: string[] = [];
+  (mask as boolean[][]).forEach((row, r) => {
+    if (!Array.isArray(row)) return;
+    row.forEach((cell, c) => {
+      if (cell) out.push(`${r}-${c}`);
+    });
+  });
+  return out;
+}
+
+const SHAPE_HIGHLIGHTS: Record<string, string[]> = {
+  four_corners: ['0-0', '0-4', '4-0', '4-4'],
+  x: ['0-0', '1-1', '2-2', '3-3', '4-4', '0-4', '1-3', '3-1', '4-0'],
+  t: ['0-0', '0-1', '0-2', '0-3', '0-4', '1-2', '2-2', '3-2', '4-2'],
+  l: ['0-0', '1-0', '2-0', '3-0', '4-0', '4-1', '4-2', '4-3', '4-4'],
+  u: ['0-0', '1-0', '2-0', '3-0', '4-0', '0-4', '1-4', '2-4', '3-4', '4-4', '4-1', '4-2', '4-3'],
+  plus: ['2-0', '2-1', '2-2', '2-3', '2-4', '0-2', '1-2', '3-2', '4-2'],
+};
+
+function prizeStageHighlightsPosition(position: string, stage: PatternPrizeStage): boolean {
+  const pattern = canonicalStagePattern(stage.pattern);
+  if (pattern === 'line' || pattern === 'full_card') return false;
+  if (pattern === 'custom') {
+    const positions = stageMaskPositions(stage.customMask);
+    if (!positions.length) return false;
+    return customMaskHighlightPositions(positions, {
+      matchReverse: !!stage.customMatchReverse,
+      matchAllowRotation: !!stage.customMatchAllowRotation,
+      matchAllowMirror: !!stage.customMatchAllowMirror,
+      matchAnywhere: !!stage.customMatchAnywhere,
+    }).includes(position);
+  }
+  return (SHAPE_HIGHLIGHTS[pattern] || []).includes(position);
+}
 
 /** Narrow phones / fold cover: title-only cells; artist via long-press. */
 const PLAYER_COMPACT_VIEWPORT_PX = 400;
@@ -467,6 +510,8 @@ const PlayerView: React.FC = () => {
   /** Shown when requestStatus === 'error' — prefer server reason (limit) over generic connection copy. */
   const [requestErrorMessage, setRequestErrorMessage] = useState('');
   const [mySongRequests, setMySongRequests] = useState<MySongRequest[]>([]);
+  /** Host cap for the Requests round. Default matches the server until room-state arrives. */
+  const [requestLimit, setRequestLimit] = useState(5);
   const [tipJar, setTipJar] = useState<PlayerTipJar | null>(null);
   const [tipOpen, setTipOpen] = useState(false);
   const [tipAmountCents, setTipAmountCents] = useState(500);
@@ -1021,6 +1066,10 @@ const PlayerView: React.FC = () => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeoutId);
+        const cap = Number(result?.maxSongRequestsPerPlayer);
+        if (Number.isFinite(cap) && cap > 0) {
+          setRequestLimit(Math.min(20, Math.max(1, Math.round(cap))));
+        }
         if (result?.ok) {
           setRequestTitle('');
           setRequestArtist('');
@@ -1036,7 +1085,6 @@ const PlayerView: React.FC = () => {
           const serverMsg =
             typeof result?.message === 'string' && result.message.trim() ? result.message.trim() : '';
           if (reason === 'limit_reached') {
-            const cap = Number(result?.maxSongRequestsPerPlayer);
             setRequestErrorMessage(
               serverMsg ||
                 (Number.isFinite(cap) && cap > 0
@@ -1251,6 +1299,10 @@ const PlayerView: React.FC = () => {
         if (Array.isArray(payload?.mySongRequests)) {
           setMySongRequests(mergeMySongRequests([], payload.mySongRequests));
         }
+        if (payload?.maxSongRequestsPerPlayer != null) {
+          const cap = Math.round(Number(payload.maxSongRequestsPerPlayer));
+          if (Number.isFinite(cap) && cap > 0) setRequestLimit(Math.min(20, Math.max(1, cap)));
+        }
         // Intentionally ignore playedSongIds / currentSong — call identity stays off player phones.
 
         // Pattern meta always comes from the server (prep + live + late join / sync-state).
@@ -1322,6 +1374,11 @@ const PlayerView: React.FC = () => {
       if (joinReady && playerName?.trim() && newSocket.connected) {
         newSocket.emit('join-room', buildJoinPayload(playerName.trim()));
       }
+    });
+
+    newSocket.on('max-song-requests-per-player-updated', (data: any) => {
+      const cap = Math.round(Number(data?.maxRequests));
+      if (Number.isFinite(cap) && cap > 0) setRequestLimit(Math.min(20, Math.max(1, cap)));
     });
 
     newSocket.on('max-player-bingo-cards-updated', (data: any) => {
@@ -2309,7 +2366,11 @@ const PlayerView: React.FC = () => {
 
   const showIncompletePatternPopup = () => {
     setBingoStatus('failed');
-    setBingoMessage("You haven't completed the winning pattern yet");
+    setBingoMessage(
+      ladderIsActiveClient(gameState.patternPrizeLadder)
+        ? "You haven't completed an open prize pattern yet"
+        : "You haven't completed the winning pattern yet",
+    );
     window.setTimeout(() => {
       setBingoStatus('idle');
       setBingoMessage('');
@@ -2320,7 +2381,7 @@ const PlayerView: React.FC = () => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     const cardNow = bingoCardRef.current;
-    if (!cardNow || !checkVisualPattern(cardNow)) {
+    if (!cardNow || !cardMatchesPlayablePattern(cardNow)) {
       showIncompletePatternPopup();
       return;
     }
@@ -2345,7 +2406,7 @@ const PlayerView: React.FC = () => {
       if (p >= 1) {
         if (socket && !bingoHoldSubmittedRef.current) {
           const card = bingoCardRef.current;
-          if (!card || !checkVisualPattern(card)) {
+          if (!card || !cardMatchesPlayablePattern(card)) {
             bingoHoldSubmittedRef.current = true;
             showIncompletePatternPopup();
             setBingoHolding(false);
@@ -2405,9 +2466,9 @@ const PlayerView: React.FC = () => {
 
   // Auto-detect bingo when card, pattern, or played songs change
   useEffect(() => {
-    if (bingoCard && gameState.pattern) {
+    if (bingoCard && (gameState.pattern || ladderIsActiveClient(gameState.patternPrizeLadder))) {
       // Use visual pattern check for button enablement (allows calls even with invalid marks)
-      const hasVisualPattern = checkVisualPattern(bingoCard);
+      const hasVisualPattern = cardMatchesPlayablePattern(bingoCard);
       setHasValidBingo(hasVisualPattern);
       
       // Update game state hasBingo for UI consistency
@@ -2425,11 +2486,34 @@ const PlayerView: React.FC = () => {
     gameState.customMatchAllowRotation,
     gameState.customMatchAllowMirror,
     gameState.customMatchAnywhere,
+    gameState.patternPrizeLadder,
   ]);
 
   // Check if a visual pattern is complete (only checks if squares are marked, not if songs played)
-  const checkVisualPattern = (card: BingoCard): boolean => {
-    const pattern = gameState.pattern;
+  const checkVisualPattern = (card: BingoCard, stage?: PatternPrizeStage): boolean => {
+    if (!stage && ladderIsActiveClient(gameState.patternPrizeLadder)) {
+      const open = openPrizeStages(gameState.patternPrizeLadder);
+      if (open.length === 0) return false;
+      return open.some((openStage) => checkVisualPattern(card, openStage));
+    }
+    const pattern = stage ? canonicalStagePattern(stage.pattern) : gameState.pattern;
+    const linesNeed = stage
+      ? normalizeLinesRequired(stage.linesRequired ?? 1)
+      : normalizeLinesRequired(gameState.linesRequired ?? 1);
+    const customPositions = stage ? stageMaskPositions(stage.customMask) : gameState.customPattern;
+    const customOpts = stage
+      ? {
+          matchReverse: !!stage.customMatchReverse,
+          matchAllowRotation: !!stage.customMatchAllowRotation,
+          matchAllowMirror: !!stage.customMatchAllowMirror,
+          matchAnywhere: !!stage.customMatchAnywhere,
+        }
+      : {
+          matchReverse: gameState.customMatchReverse,
+          matchAllowRotation: gameState.customMatchAllowRotation,
+          matchAllowMirror: gameState.customMatchAllowMirror,
+          matchAnywhere: gameState.customMatchAnywhere,
+        };
     
     // Helper function to check if a square is marked (visual check only).
     const isSquareMarked = (square: BingoSquare): boolean => {
@@ -2512,25 +2596,25 @@ const PlayerView: React.FC = () => {
     
     // Line pattern — host sets how many complete lines are required
     if (pattern === 'line') {
-      const need = normalizeLinesRequired(gameState.linesRequired ?? 1);
-      return countCompletedLinesVisual(card) >= need;
+      return countCompletedLinesVisual(card) >= linesNeed;
     }
 
     // Custom pattern — optional reverse / rotations / mirrors when matching
-    if (pattern === 'custom' && gameState.customPattern?.length) {
-      return evaluateCustomPatternVisual(card, gameState.customPattern, {
-        matchReverse: gameState.customMatchReverse,
-        matchAllowRotation: gameState.customMatchAllowRotation,
-        matchAllowMirror: gameState.customMatchAllowMirror,
-        matchAnywhere: gameState.customMatchAnywhere,
-      });
+    if (pattern === 'custom' && customPositions?.length) {
+      return evaluateCustomPatternVisual(card, customPositions, customOpts);
     }
 
     return false;
   };
 
+  const cardMatchesPlayablePattern = (card: BingoCard): boolean => checkVisualPattern(card);
+
   // Helper function to determine if a square should be highlighted based on pattern
   const isPatternSquare = (position: string): boolean => {
+    const openStages = openPrizeStages(gameState.patternPrizeLadder);
+    if (openStages.length > 0) {
+      return openStages.some((stage) => prizeStageHighlightsPosition(position, stage));
+    }
     const pattern = gameState.pattern;
 
     if (pattern === 'composite' && gameState.patternComposite) {
@@ -3541,7 +3625,9 @@ const PlayerView: React.FC = () => {
                 <div className={`player-v2-sheet-row${requestOpen ? ' player-v2-sheet-row--stacked' : ''}`}>
                   <div className="player-v2-sheet-copy">
                     <div className="player-v2-sheet-label">Song request</div>
-                    <div className="player-v2-sheet-note">Suggest a song for the Requests round.</div>
+                    <div className="player-v2-sheet-note">
+                      Suggest a song for the Requests round. Limit: {requestLimit} per player.
+                    </div>
                   </div>
                   {!requestOpen ? (
                     <button
@@ -3557,6 +3643,12 @@ const PlayerView: React.FC = () => {
                     </button>
                   ) : (
                     <div className="player-v2-feedback-form">
+                      <div className="player-v2-sheet-note">
+                        {mySongRequests.filter(
+                          (request) => request.status === 'pending' || request.status === 'approved',
+                        ).length}{' '}
+                        of {requestLimit} used. Rejected requests do not count.
+                      </div>
                       <input
                         className="player-v2-feedback-input"
                         style={{ minHeight: 44, resize: 'none' }}
@@ -3825,7 +3917,9 @@ const PlayerView: React.FC = () => {
                                   </span>
                                 </div>
                                 <div className="player-v2-round-meta">
-                                  {round.marksCount} marks · {outcome}
+                                  {round.marksCount} marks
+                                  {(round.roundCount || 1) > 1 ? ` · ${round.roundCount} rounds` : ''} ·{' '}
+                                  {outcome}
                                 </div>
                               </li>
                             );

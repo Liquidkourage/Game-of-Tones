@@ -136,6 +136,14 @@ export function ladderIsActiveClient(ladder: unknown): boolean {
   return Array.isArray(ladder) && ladder.length >= 2;
 }
 
+/** Still-open prize stages. A one-stage round is not a ladder. */
+export function openPrizeStages(ladder: unknown): PatternPrizeStage[] {
+  if (!ladderIsActiveClient(ladder)) return [];
+  return (ladder as PatternPrizeStage[]).filter(
+    (stage) => stage && !String(stage.claimedBy?.playerName || '').trim(),
+  );
+}
+
 export function makeDefaultPrizeStage(
   pattern = 'line',
   prize = '',
