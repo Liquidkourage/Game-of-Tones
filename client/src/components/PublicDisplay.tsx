@@ -4523,21 +4523,15 @@ const PublicDisplay: React.FC = () => {
   const renderCallNumberOverlay = (
     callNum: number | '',
     _fullCard: boolean,
-    rowPx: number,
+    _rowPx: number,
   ): React.ReactNode => {
     if (typeof callNum !== 'number' || !Number.isFinite(callNum) || callNum <= 0) return null;
     const total = venueRoundSongTotal();
     const showTotal = total > 1;
-    const digitPx = rowPx > 0 ? Math.max(16, Math.round(rowPx * 0.46)) : 0;
     return (
       <>
         <span
           className="call-num-ball"
-          style={
-            digitPx > 0
-              ? ({ '--call-num-digit': `${digitPx}px` } as React.CSSProperties)
-              : undefined
-          }
           aria-label={showTotal ? `Call ${callNum} of ${total}` : `Call ${callNum}`}
         >
           <span className="call-num-ball__digit" aria-hidden="true">

@@ -964,16 +964,14 @@ body {
   align-self: flex-start;
 }
 
-/* Bingo-ball call number. Out of flow so the title block stays exactly as it was. */
+/* Corner bingo ball. Fixed size, out of flow, so it cannot grow to the card height. */
 .App .public-display .call-num-ball {
   position: absolute;
-  top: 0;
-  left: 0;
+  top: 4px;
+  left: 4px;
   z-index: 6;
-  height: 100%;
-  width: auto;
-  aspect-ratio: 1;
-  max-width: 100%;
+  width: 46px;
+  height: 46px;
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -990,7 +988,7 @@ body {
 .App .public-display .call-num-ball__digit {
   font-family: 'Archivo Narrow', 'Arial Narrow', 'Helvetica Condensed', sans-serif;
   font-weight: 700;
-  font-size: var(--call-num-digit, 1.7rem);
+  font-size: 22px;
   line-height: 1;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
