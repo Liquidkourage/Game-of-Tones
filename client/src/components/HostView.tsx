@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { TitleHoverPopLayer, useTitlePop } from './TitleHoverPop';
 import { motion } from 'framer-motion';
 import {
   Play,
@@ -1623,6 +1624,7 @@ const HostView: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const hostPlayerName = searchParams.get('name')?.trim() || 'Host';
+  const titlePop = useTitlePop();
 
   useEffect(() => {
     if (!roomId) return;
@@ -7814,6 +7816,8 @@ const HostView: React.FC = () => {
                             overflow: 'hidden'
                           }}
                           title={`${cellTitle}\nStatus: ${statusText}`}
+                          onMouseEnter={(e) => titlePop.show(e, cellVis.title, cellVis.artist)}
+                          onMouseLeave={titlePop.hide}
                         >
                           {icon && <span style={{ marginRight: 2 }}>{icon}</span>}
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -15972,6 +15976,7 @@ const HostView: React.FC = () => {
         acknowledgeLabel="OK"
         onAcknowledge={() => setFiveByFifteenInsufficientModal(null)}
       />
+      <TitleHoverPopLayer pop={titlePop.pop} />
       <motion.div 
         className="host-container"
         initial={{ opacity: 0, y: 20 }}
@@ -17377,6 +17382,8 @@ const HostView: React.FC = () => {
                           fontWeight: isInWinningPattern ? 'bold' : (isMarked ? 'bold' : 'normal')
                         }}
                         title={`${verCellTitle}\nMarked: ${isMarked ? 'YES' : 'NO'}\nPlayed: ${wasPlayed ? 'YES' : 'NO'}\n${isInWinningPattern ? 'IN WINNING PATTERN' : 'NOT in pattern'}\n${isInvalid ? 'Invalid mark' : isMarked && wasPlayed ? 'Valid mark' : isMarked ? 'Marked (not played yet)' : 'Not marked'}`}
+                        onMouseEnter={(e) => titlePop.show(e, verCellVis.title, verCellVis.artist)}
+                        onMouseLeave={titlePop.hide}
                       >
                         {icon === 'bad' && <X size={12} aria-hidden style={{ marginBottom: 2 }} />}
                         {icon === 'good' && <Check size={12} aria-hidden style={{ marginBottom: 2, color: '#00ff88' }} />}

@@ -18,6 +18,7 @@ import { readGuestAvatar, writeGuestAvatar } from '../utils/playerAvatars';
 import PlayerAccountGate from './PlayerAccountGate';
 import PlayerAvatarPicker from './PlayerAvatarPicker';
 import PlayerPatternHint from './PlayerPatternHint';
+import { TitleHoverPopLayer, useTitlePop } from './TitleHoverPop';
 import PrizeLadderStrip from './PrizeLadderStrip';
 import { ladderIsActiveClient } from '../utils/patternPrizeLadder';
 import {
@@ -363,6 +364,7 @@ const PlayerView: React.FC = () => {
   const [searchParams] = useSearchParams();
   /** false when joined with ?remote=1 — server treats as online-only for hybrid prize rules */
   const inPersonJoin = searchParams.get('remote') !== '1';
+  const titlePop = useTitlePop();
   /**
    * ?name= is only a prefill hint — never a credential. Auto-join only with a per-room seat
    * on this device, or a one-shot Home→player join intent (sessionStorage).
@@ -2692,6 +2694,16 @@ const PlayerView: React.FC = () => {
                 }
               }}
               draggable={false}
+              onMouseEnter={(e) => {
+                if (square.isFreeSpace || square.songId === '__FREE_SPACE__') return;
+                const visPop = youtubeBingoSquareDisplay(square);
+                titlePop.show(
+                  e,
+                  stripSoftHyphens(visPop.title || ''),
+                  stripSoftHyphens(visPop.artist || ''),
+                );
+              }}
+              onMouseLeave={titlePop.hide}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -2735,6 +2747,7 @@ const PlayerView: React.FC = () => {
             </motion.div>
           ))}
         </div>
+        <TitleHoverPopLayer pop={titlePop.pop} />
       </div>
     );
   };
