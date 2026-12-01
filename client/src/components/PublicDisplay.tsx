@@ -1667,14 +1667,19 @@ const PublicDisplay: React.FC = () => {
 
   const columnCallListLayout = useMemo((): boolean => {
     if (callListMode === 'grouped') return false;
-    if (callListMode === '5x15') return true;
     const trimmedPlaylistCount = playlistNames.filter((n) => String(n || '').trim()).length;
-    // Auto: five-playlist mix only — ignore stale fiveBy15 refs after switching to 1×75.
-    if (trimmedPlaylistCount !== 5) return false;
-    if (fiveBy15Columns && fiveBy15Columns.length === 5) return true;
-    if (fiveBy15ColumnsRef.current && fiveBy15ColumnsRef.current.length === 5) return true;
-    return true;
-  }, [callListMode, fiveBy15Columns, playlistNames]);
+    const cols = authoritativeFiveBy15Columns(fiveBy15Columns, fiveBy15ColumnsRef.current);
+    if (!cols || cols.length !== 5) return false;
+    // Previous round's columns stay in memory on a restored room. A 1×75 deck
+    // isn't in those columns — don't keep the old category headers.
+    const played = compactPlayedOrderIds(playedOrderRef.current);
+    if (played.length > 0) {
+      const poolSet = new Set(cols.flat());
+      if (!played.some((id) => poolSet.has(id))) return false;
+    }
+    if (callListMode === '5x15') return true;
+    return trimmedPlaylistCount === 5;
+  }, [callListMode, fiveBy15Columns, playlistNames, playedOrderRevision]);
   /** Columns to render for 5×15 layout: server fiveby15-pool only (not play-order flat ids). */
   const layoutFiveColumns = useMemo((): string[][] | null => {
     return authoritativeFiveBy15Columns(fiveBy15Columns, fiveBy15ColumnsRef.current);
@@ -2741,18 +2746,15 @@ const PublicDisplay: React.FC = () => {
         const prevPool = oneBy75IdsRef.current;
         // First pool delivery is not a "reorder" — do not wipe played songs synced from room-state.
         const poolChanged = prevPool != null && !poolsOrderEqual(prevPool, nextIds);
-        // Authoritative: fiveby15-pool owns 5-playlist mixes; oneby75-pool clears stale column state.
-        const keepFiveBy15 = nameN === 5;
+        // Ids mean this is the 1×75 pool. A names-only fiveby15 keep-alive has no ids
+        // and never enters this block. Five names on this payload are stale categories.
+        setOneBy75Ids(nextIds);
+        oneBy75IdsRef.current = nextIds;
+        poolOrderFingerprintRef.current = nextIds.join('\0');
+        setFiveBy15Columns(null);
+        fiveBy15ColumnsRef.current = null;
 
-        if (!keepFiveBy15) {
-          setOneBy75Ids(nextIds);
-          oneBy75IdsRef.current = nextIds;
-          poolOrderFingerprintRef.current = nextIds.join('\0');
-          setFiveBy15Columns(null);
-          fiveBy15ColumnsRef.current = null;
-        }
-
-        if (poolChanged && !keepFiveBy15) {
+        if (poolChanged) {
           // Mid-round pool re-emit must not wipe letters that already showed on call cards.
           if (playedOrderRef.current.length > 0) {
             console.log(
@@ -2772,8 +2774,15 @@ const PublicDisplay: React.FC = () => {
           }
         }
 
-        // Keep fiveby15-pool headers when this oneby75 payload is only a 5-name keep-alive.
-        if (Array.isArray(data?.names) && !keepFiveBy15) setPlaylistNames(data.names);
+        if (nameN === 1 && Array.isArray(data?.names)) {
+          setPlaylistNames(data.names);
+        } else if (nameN > 1) {
+          setPlaylistNames([]);
+        } else {
+          setPlaylistNames((prev) =>
+            prev.filter((label) => String(label || '').trim()).length === 5 ? [] : prev,
+          );
+        }
       }
     });
 
@@ -5488,14 +5497,14 @@ const PublicDisplay: React.FC = () => {
 
   // 1×75: play-order columns (5 rows ↓, then next column →); default 5 visible columns.
   const renderOneBy75GroupedColumns = () => {
-    // Use state if available, otherwise fallback to ref (for fallback mode)
-    const idsToUse = oneBy75Ids || oneBy75IdsRef.current;
-    if (!poolHasTracks(idsToUse)) {
-      if (playedOrderForDisplay.length > 0) {
-        return renderSimplePlayedCallList({ withPlaylistHeaders: columnCallListLayout });
-      }
-      return null;
-    }
+    // Pool ids when we have them; otherwise the calls already played, so a restored
+    // 1×75 round is not stuck on the first 25.
+    const idsToUse = poolHasTracks(oneBy75Ids)
+      ? oneBy75Ids
+      : poolHasTracks(oneBy75IdsRef.current)
+        ? oneBy75IdsRef.current
+        : playedOrderForDisplay;
+    if (!poolHasTracks(idsToUse)) return null;
     const isFullCardPattern = pattern === 'full_card' || pattern === 'blackout';
     // CRITICAL: Use playedOrderRef as source of truth for played songs (not currentIndexRef)
     // This ensures all played songs are shown, not just up to currentIndex
@@ -7309,7 +7318,7 @@ const PublicDisplay: React.FC = () => {
                 }
 
                 if (playedOrderForDisplay.length > 0) {
-                  return renderSimplePlayedCallList();
+                  return renderOneBy75GroupedColumns();
                 }
 
                 // Pre-game: playlist loaded, no songs yet — headers + empty five-column grid.

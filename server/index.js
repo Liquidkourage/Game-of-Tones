@@ -4300,14 +4300,65 @@ function roomIsLivePlay(room) {
   return room?.gameState === 'playing' || room?.gameState === 'paused_for_verification';
 }
 
+function fiveByFifteenColumnIdSet(room) {
+  const cols = room?.fiveByFifteenColumnsIds;
+  if (!Array.isArray(cols) || cols.length !== 5) return null;
+  const ids = new Set();
+  for (const col of cols) {
+    if (!Array.isArray(col)) return null;
+    for (const id of col) {
+      if (id != null && String(id).trim()) ids.add(String(id));
+    }
+  }
+  return ids.size > 0 ? ids : null;
+}
+
 /**
- * Live play: 5×15 column names win (stable vs mix UI order).
+ * The stored 5×15 columns belong to this deck. An empty deck (prep, before songs load)
+ * keeps them. A 1×75 deck that doesn't share those ids does not.
+ */
+function fiveByFifteenColumnsMatchCurrentDeck(room) {
+  const colSet = fiveByFifteenColumnIdSet(room);
+  if (!colSet) return false;
+  const deck = Array.isArray(room?.playlistSongs) ? room.playlistSongs : [];
+  const deckIds = deck
+    .map((song) => (song && song.id != null ? String(song.id).trim() : ''))
+    .filter(Boolean);
+  if (deckIds.length === 0) return true;
+  let hit = 0;
+  for (const id of deckIds) {
+    if (colSet.has(id)) hit += 1;
+  }
+  return hit >= Math.ceil(deckIds.length * 0.8);
+}
+
+/** Drop a previous round's 5×15 columns when the songs on the room are a different mix. */
+function clearStaleFiveByFifteenIfDeckMoved(room) {
+  if (!room || !fiveByFifteenColumnIdSet(room)) return false;
+  if (fiveByFifteenColumnsMatchCurrentDeck(room)) return false;
+  const staleNames = sanitizeRoundPlaylistNames(room.fiveByFifteenPlaylistNames);
+  room.fiveByFifteenColumnsIds = null;
+  room.fiveByFifteenColumns = null;
+  room.fiveByFifteenPlaylistNames = null;
+  room.fiveByFifteenMeta = null;
+  const current = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames);
+  if (playlistNamesEqualIgnoreOrder(current, staleNames)) {
+    room.currentRoundPlaylistNames = [];
+  }
+  routineServerLog('🧹 Cleared stale 5×15 columns — current deck is not that mix');
+  return true;
+}
+
+/**
+ * Live play: 5×15 column names win only while those columns are still this round's songs.
  * Prep / waiting: host round-display-meta wins so headers can change with the selected round.
  */
 function authoritativeRoundPlaylistNames(room) {
   const current = sanitizeRoundPlaylistNames(room?.currentRoundPlaylistNames);
   const five = sanitizeRoundPlaylistNames(room?.fiveByFifteenPlaylistNames);
-  const fiveOk = five.filter((name) => String(name || '').trim()).length === 5;
+  const fiveOk =
+    five.filter((name) => String(name || '').trim()).length === 5 &&
+    fiveByFifteenColumnsMatchCurrentDeck(room);
   if (roomIsLivePlay(room) && fiveOk) return five;
   if (current.some((name) => String(name || '').trim())) return current;
   if (fiveOk) return five;
@@ -9743,6 +9794,9 @@ io.on('connection', (socket) => {
       const staffSync = isStaffRoomSocket(room, socket.id);
 
       if (staffSync) {
+        if (clearStaleFiveByFifteenIfDeckMoved(room)) {
+          payload.currentRoundPlaylistNames = authoritativeRoundPlaylistNames(room);
+        }
         if (room.fiveByFifteenColumnsIds && Array.isArray(room.fiveByFifteenColumnsIds) && room.fiveByFifteenColumnsIds.length === 5) {
           const idToCol = {};
           room.fiveByFifteenColumnsIds.forEach((colIds, colIdx) => {
@@ -10030,6 +10084,14 @@ io.on('connection', (socket) => {
       room.gameState = 'playing';
       room.snippetLength = snippetLength;
       room.playlists = playlists;
+        // A 1-playlist round is 1×75. Last night's 5×15 columns must not stay
+        // locked on the venue screen (headers + a 25-cell window).
+        if (startPlaylistCount === 1) {
+          room.fiveByFifteenColumnsIds = null;
+          room.fiveByFifteenColumns = null;
+          room.fiveByFifteenPlaylistNames = null;
+          room.fiveByFifteenMeta = null;
+        }
         room.selectedDeviceId = deviceId; // Store the selected device ID
         room.randomStarts = randomStarts || 'none';
         room.currentRoundName = sanitizeRoundNameText(incomingRoundName) || `Round ${(room.roundWinners?.length || 0) + 1}`;
@@ -11949,13 +12011,22 @@ function showDeckFromFinalizedOrder(room, deckSource) {
 
 function playlistNamesForOneBy75Emit(room) {
   if (!room) return [];
+  const current = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames).filter((name) =>
+    String(name || '').trim(),
+  );
+  // One title over the carousel. Five names are 5×15 categories and must not ride along.
+  if (current.length === 1) return current;
   const pl =
     Array.isArray(room.finalizedPlaylists) && room.finalizedPlaylists.length > 0
       ? room.finalizedPlaylists
       : Array.isArray(room.playlists)
         ? room.playlists
         : [];
-  return pl.map((p) => String(p?.name || ''));
+  if (pl.length === 1) {
+    const name = String(pl[0]?.name || '').trim();
+    return name ? [name] : [];
+  }
+  return [];
 }
 
 function emitOneBy75Pool(roomId, room) {
@@ -12242,6 +12313,7 @@ function buildFinalizedOrderPayloadFromRoom(room) {
 
 /** Emit exactly one public-display pool: 5×15 columns or 1×75 ids (never both). */
 function emitPublicDisplayPoolLayout(roomId, room) {
+  clearStaleFiveByFifteenIfDeckMoved(room);
   const hasFiveBy15 =
     Array.isArray(room.fiveByFifteenColumnsIds) && room.fiveByFifteenColumnsIds.length === 5;
   if (hasFiveBy15) {
