@@ -1955,9 +1955,6 @@ async function playSongAtIndex(roomId, deviceId, songIndex, options = {}) {
     try {
       const startTime = Date.now();
       routineServerLog(`🎵 Starting playback at ${startTime} - Song: ${song.name} by ${song.artist}`);
-      // Enforce deterministic playback mode for direct index plays
-      try { await spotifyFor(roomId).setShuffleState(false, targetDeviceId); } catch (_) {}
-      try { await spotifyFor(roomId).setRepeatState('off', targetDeviceId); } catch (_) {}
       startMs = bump
         ? computeBumpSnippetStartMs(room, song, {
             avoidMs: room.currentSongStartMs,
@@ -1967,38 +1964,40 @@ async function playSongAtIndex(roomId, deviceId, songIndex, options = {}) {
       if (bump) {
         routineServerLog(`🔁 Bump snippet start → ${startMs}ms (${Math.floor(startMs / 1000)}s) for ${song.name}`);
       }
+      room.currentSongIndex = songIndex;
+      room.currentSongStartMs = startMs;
       await spotifyFor(roomId).startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, {
         ...songSpotifyPlaybackContextOptions(song),
         allowBindAtZero: false,
       });
+      try {
+        await spotifyFor(roomId).setRepeatState('track', targetDeviceId);
+      } catch (repeatErr) {
+        if (isSpotifyRateLimitOrQuarantineError(repeatErr, spotifyFor(roomId))) throw repeatErr;
+      }
       const endTime = Date.now();
       routineServerLog(`✅ Successfully started playback on device: ${targetDeviceId} (took ${endTime - startTime}ms)`);
-
-      if (!skipStabilization) {
-        try {
-          const initialVolume = room.volume || 100;
-          await spotifyFor(roomId).setVolume(initialVolume, targetDeviceId);
-          routineServerLog(`🔊 Set initial volume to ${initialVolume}%`);
-        } catch (volumeError) {
-          console.warn('⚠️ Volume setting failed, continuing anyway:', volumeError?.message || volumeError);
-        }
-      }
     } catch (playbackError) {
       console.error('❌ Error starting playback:', playbackError);
-      
-      // In strict mode, do not fallback silently
       console.error('❌ Playback error in strict mode:', playbackError?.body?.error?.message || playbackError?.message || playbackError);
       const errorMsg = playbackError?.body?.error?.message || playbackError?.message || '';
-      if (playbackError?.code === 'spotify_not_playing') {
-        // Fail-open mid-round: keep snippet clock; soft notice (no blocking alert).
-        io.to(roomId).emit('playback-warning', {
-          message: `Playback confirm flaky: ${errorMsg || 'Spotify did not confirm audio'} — round keeps advancing.`,
-          type: 'spotify_not_playing',
+      const spErr = spotifyFor(roomId);
+      clearRoomTimer(roomId);
+      if (isSpotifyRateLimitOrQuarantineError(playbackError, spErr)) {
+        lockRoomSpotifyPlayback(roomId, room, 'play_at_index_429', spErr);
+        return { ok: false, error: 'spotify_quarantined' };
+      }
+      if (isSpotifyTransient5xx(playbackError) || playbackError?.code === 'spotify_not_playing') {
+        room.currentSongIndex = songIndex;
+        if (startMs > 0) room.currentSongStartMs = startMs;
+        holdSpotifyCallUntilConfirmed(roomId, room, targetDeviceId, {
+          reason: 'spotify_hold',
+          message: isSpotifyTransient5xx(playbackError)
+            ? 'Spotify is unavailable — holding this call until the speaker confirms.'
+            : 'Waiting for the locked speaker to confirm this track. The round clock is paused.',
+          pauseSpeaker: true,
         });
-        if (roomStillPlaying(roomId)) {
-          startSimpleProgression(roomId, targetDeviceId, room.snippetLength);
-        }
-        return { ok: false, error: 'spotify_not_playing', soft: true };
+        return { ok: false, error: 'spotify_hold', soft: true };
       }
       if (/restriction/i.test(errorMsg) || playbackError?.body?.error?.status === 403) {
         io.to(roomId).emit('playback-error', { 
@@ -2045,16 +2044,14 @@ async function playSongAtIndex(roomId, deviceId, songIndex, options = {}) {
       lockRoomSpotifyPlayback(roomId, live, 'play_at_index_429', sp);
       return { ok: false, error: 'spotify_quarantined' };
     }
-    // Soft one-shot only (never infinite 3s 429 storm) — never advance on bump failure.
-    if (!bump) {
-      clearSpotifyCallRetryTimer(live);
-      if (live) {
-        live._spotifyCallRetryTimer = setTimeout(() => {
-          live._spotifyCallRetryTimer = null;
-          if (!roomStillPlaying(roomId) || live._spotifyAdvanceLocked) return;
-          playNextSongSimple(roomId, deviceId, { retrying: true });
-        }, 3000);
-      }
+    // Same index again — never step the board forward because a bump or jump failed.
+    if (live && (roomStillPlaying(roomId) || bump)) {
+      live.currentSongIndex = songIndex;
+      holdSpotifyCallUntilConfirmed(roomId, live, deviceId, {
+        reason: 'spotify_hold',
+        message: 'Waiting for the locked speaker to confirm this track. The round clock is paused.',
+        pauseSpeaker: isSpotifyTransient5xx(error),
+      });
     }
     return { ok: false, error: error?.message || 'playback_failed' };
   }
@@ -3284,6 +3281,30 @@ function readCatalogPacksManualRefreshCooldownMs() {
 
 /** @type {number} */
 let catalogPacksManualRefreshLastAtMs = 0;
+
+/** After Spotify invalid_client, do not call the catalog app again until this time. */
+let catalogInvalidClientUntilMs = 0;
+const CATALOG_INVALID_CLIENT_BACKOFF_MS = 6 * 60 * 60 * 1000;
+
+function noteCatalogInvalidClient() {
+  catalogInvalidClientUntilMs = Date.now() + CATALOG_INVALID_CLIENT_BACKOFF_MS;
+}
+
+function hostHasLivePlaybackRoom(userId) {
+  if (userId == null) return false;
+  const uid = Number(userId);
+  for (const room of rooms.values()) {
+    if (Number(room?.ownerUserId) === uid && room.gameState === 'playing') return true;
+  }
+  return false;
+}
+
+/** Why a catalog packs request must not call Spotify right now, or null. */
+function catalogLiveFetchBlockedReason(userId) {
+  if (catalogInvalidClientUntilMs > Date.now()) return 'invalid_client';
+  if (hostHasLivePlaybackRoom(userId)) return 'live_round';
+  return null;
+}
 
 function catalogPacksManualRefreshState(now = Date.now()) {
   const cooldownMs = readCatalogPacksManualRefreshCooldownMs();
@@ -5519,6 +5540,17 @@ async function endGamePlaylistComplete(roomId, deviceId) {
 function spotifyHoldRetryDelayMs(attempt) {
   const n = Math.max(1, Number(attempt) || 1);
   return Math.min(12000, 2000 + n * 1500);
+}
+
+/** Send room volume to Spotify only when it has not already been applied. */
+async function applyRoomVolumeIfNeeded(roomId, room, deviceId) {
+  if (!room || !deviceId) return;
+  const target = Number(room.volume ?? 100);
+  if (!Number.isFinite(target)) return;
+  if (room._spotifyVolumeApplied === target) return;
+  await spotifyFor(roomId).setVolume(target, deviceId);
+  room._spotifyVolumeApplied = target;
+  routineServerLog(`🔊 Applied room volume ${target}% on device ${deviceId}`);
 }
 
 async function pauseLockedSpeakerBestEffort(roomId, deviceId) {
@@ -10895,15 +10927,6 @@ io.on('connection', (socket) => {
             routineServerLog('✅ Playback resumed successfully');
           }
           
-          // Restore volume to match room's saved volume or default to 100%
-          try {
-            const targetVolume = room.volume || 100;
-            await spotifyFor(roomId).setVolume(targetVolume, deviceId);
-            routineServerLog(`🔊 Restored volume to ${targetVolume}% on resume`);
-          } catch (volumeError) {
-            console.warn('⚠️ Failed to restore volume on resume:', volumeError?.message || volumeError);
-          }
-          
           room.gameState = 'playing';
           // Re-anchor the clip clock so elapsed/remaining math excludes the pause duration.
           if (pausedElapsedMs != null) {
@@ -10921,12 +10944,15 @@ io.on('connection', (socket) => {
             const elapsedForTimer =
               pausedElapsedMs != null ? pausedElapsedMs : resumePosition || 0;
             const remainingTime = room.snippetLength * 1000 - elapsedForTimer;
+            const advanceAfterResume = room.simpleProgressionActive
+              ? playNextSongSimple
+              : playNextSong;
             if (remainingTime > 0) {
               setRoomTimer(roomId, async () => {
-                playNextSong(roomId, room.selectedDeviceId);
+                advanceAfterResume(roomId, room.selectedDeviceId);
               }, remainingTime);
             } else {
-              playNextSong(roomId, room.selectedDeviceId);
+              advanceAfterResume(roomId, room.selectedDeviceId);
             }
         }
       } catch (error) {
@@ -14397,9 +14423,7 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
       } catch {}
 
       try {
-        const initialVolume = room.volume || 100;
-        await spotifyFor(roomId).setVolume(initialVolume, targetDeviceId);
-        routineServerLog(`🔊 Set initial volume to ${initialVolume}%`);
+        await applyRoomVolumeIfNeeded(roomId, room, targetDeviceId);
       } catch (volumeError) {
         console.error('❌ Error setting initial volume:', volumeError);
       }
@@ -14572,19 +14596,8 @@ async function playNextSong(roomId, deviceId) {
     if (!roomStillPlaying(roomId)) return;
     routineServerLog(`🎵 Starting playback on device: ${targetDeviceId}`);
 
-    markNextSongCalledAndNotify(roomId, room, nextSong, room.currentSongIndex);
-
     try {
-      const devices = await spotifyFor(roomId).getUserDevices();
-      const deviceInList = devices.find(d => d.id === targetDeviceId);
-      if (!deviceInList) {
-        routineServerLog('⚠️ Locked device not in list before next song; attempting activation...');
-        await spotifyFor(roomId).activateDevice(targetDeviceId);
-      }
-
       routineServerLog(`🎵 Starting Spotify playback for: ${nextSong.name}`);
-      try { await spotifyFor(roomId).setShuffleState(false, targetDeviceId); } catch (_) {}
-      try { await spotifyFor(roomId).setRepeatState('off', targetDeviceId); } catch (_) {}
       if (!roomStillPlaying(roomId)) return;
       const startMs = room.currentSongStartMs || 0;
       if (room.temporaryPlaylistId) {
@@ -14603,32 +14616,29 @@ async function playNextSong(roomId, deviceId) {
           { ...songSpotifyPlaybackContextOptions(nextSong), allowBindAtZero: false },
         );
       }
-      routineServerLog(`✅ Successfully started playback on device: ${targetDeviceId}`);
-
       try {
-        const initialVolume = room.volume || 100;
-        await spotifyFor(roomId).setVolume(initialVolume, targetDeviceId);
-        routineServerLog(`🔊 Set initial volume to ${initialVolume}%`);
-      } catch (volumeError) {
-        console.warn('⚠️ Volume setting failed, continuing anyway:', volumeError?.message || volumeError);
+        await spotifyFor(roomId).setRepeatState('track', targetDeviceId);
+      } catch (repeatErr) {
+        if (isSpotifyRateLimitOrQuarantineError(repeatErr, spotifyFor(roomId))) throw repeatErr;
       }
+      routineServerLog(`✅ Successfully started playback on device: ${targetDeviceId}`);
     } catch (playbackError) {
       console.error('❌ Error starting playback:', playbackError);
-      console.error('❌ Playback error in strict mode:', playbackError?.body?.error?.message || playbackError?.message || playbackError);
       const errorMsg = playbackError?.body?.error?.message || playbackError?.message || '';
-      if (playbackError?.code === 'spotify_not_playing') {
-        io.to(roomId).emit('playback-warning', {
-          message: errorMsg || 'Spotify confirm flaky — round keeps advancing.',
-          type: 'spotify_not_playing',
+      const spErr = spotifyFor(roomId);
+      clearRoomTimer(roomId);
+      if (isSpotifyRateLimitOrQuarantineError(playbackError, spErr)) {
+        lockRoomSpotifyPlayback(roomId, room, 'play_next_429', spErr);
+        return;
+      }
+      if (isSpotifyTransient5xx(playbackError) || playbackError?.code === 'spotify_not_playing') {
+        holdSpotifyCallUntilConfirmed(roomId, room, targetDeviceId, {
+          reason: 'spotify_hold',
+          message: isSpotifyTransient5xx(playbackError)
+            ? 'Spotify is unavailable — holding this call until the speaker confirms.'
+            : 'Waiting for the locked speaker to confirm this track. The round clock is paused.',
+          pauseSpeaker: true,
         });
-        // Call already marked; keep advancing on the snippet clock.
-        if (roomStillPlaying(roomId)) {
-          const playbackDuration = room.snippetLength * 1000;
-          setRoomTimer(roomId, async () => {
-            clearRoomTimer(roomId);
-            playNextSong(roomId, targetDeviceId);
-          }, playbackDuration);
-        }
         return;
       }
       io.to(roomId).emit('playback-error', {
@@ -14638,45 +14648,28 @@ async function playNextSong(roomId, deviceId) {
       return;
     }
 
+    markNextSongCalledAndNotify(roomId, room, nextSong, room.currentSongIndex);
     routineServerLog(`✅ Call recorded and playback started for: ${nextSong.name} by ${nextSong.artist} on device ${targetDeviceId}`);
 
-    // startPlayback confirms is_playing when possible — no transfer/resume thrash here.
-    try {
-      await new Promise((r) => setTimeout(r, 300));
-      const state = await spotifyFor(roomId).getCurrentPlaybackState();
-      if (!state?.is_playing || state?.item?.id !== nextSong.id) {
-        io.to(roomId).emit('playback-warning', {
-          message:
-            'TEMPO called the song, but Spotify did not confirm audio on the locked speaker. Hit Skip, or re-transfer the device under Connection.',
-          type: 'audio_unconfirmed',
-        });
-      }
-    } catch (e) {
-      console.warn('⚠️ Playback verification (next) error:', e?.message || e);
-    }
-
     if (!roomStillPlaying(roomId)) return;
-
-    // Start watchdog to recover from stalls, and schedule next song
-    // Use full snippet duration for consistency with initial song timer
-    const playbackDuration = room.snippetLength * 1000;
-    routineServerLog(`⏰ Setting next song timer for room ${roomId}: ${playbackDuration}ms (${room.snippetLength}s full duration)`);
-    setRoomTimer(roomId, async () => {
-      const transitionTime = Date.now();
-      if (VERBOSE) routineServerLog(`🔄 TRANSITION STARTING - Room: ${roomId}, Time: ${transitionTime}`);
-      if (VERBOSE) routineServerLog(`🔄 Song ending: ${nextSong.name} by ${nextSong.artist}`);
-      
-      // Skip-based queue clearing removed to avoid context hijacks
-      clearRoomTimer(roomId);
-      playNextSong(roomId, targetDeviceId);
-    }, playbackDuration);
+    startSimpleProgression(roomId, targetDeviceId, room.snippetLength);
 
   } catch (error) {
     console.error('❌ Error playing next song:', error);
-    // Try to continue with next song after a delay using timer management
-    setRoomTimer(roomId, () => {
-      playNextSong(roomId, deviceId);
-    }, 5000);
+    const live = rooms.get(roomId);
+    const sp = live ? spotifyFor(roomId) : null;
+    if (live && isSpotifyRateLimitOrQuarantineError(error, sp)) {
+      lockRoomSpotifyPlayback(roomId, live, 'play_next_429', sp);
+      return;
+    }
+    if (live && roomStillPlaying(roomId)) {
+      clearRoomTimer(roomId);
+      holdSpotifyCallUntilConfirmed(roomId, live, deviceId, {
+        reason: 'spotify_hold',
+        message: 'Waiting for the locked speaker to confirm this track. The round clock is paused.',
+        pauseSpeaker: isSpotifyTransient5xx(error),
+      });
+    }
   }
 }
 
@@ -19031,6 +19024,7 @@ app.post('/api/spotify/volume', async (req, res) => {
       const room = rooms.get(roomId);
       if (room) {
         room.volume = volume;
+        room._spotifyVolumeApplied = volume;
         routineServerLog(`💾 Saved volume ${volume}% to room ${roomId}`);
       }
     }
@@ -19221,6 +19215,32 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
       });
     };
 
+    const catalogBlock = catalogLiveFetchBlockedReason(uid);
+    if (catalogBlock) {
+      routineServerLog(
+        `[catalog] GET /api/spotify/catalog/packs: skipping live Spotify (${catalogBlock})`,
+      );
+      const cachedOnly = await respondFromPostgresCache({
+        catalogLiveFetchSkipped: catalogBlock,
+        message:
+          catalogBlock === 'live_round'
+            ? 'Official packs stay on the saved list during a live round.'
+            : 'Spotify rejected the catalog app credentials (invalid_client). Showing the last saved packs.',
+      });
+      if (cachedOnly) return cachedOnly;
+      return res.json({
+        success: true,
+        configured: true,
+        packs: [],
+        catalogLiveFetchSkipped: catalogBlock,
+        manualRefreshCooldownMs,
+        message:
+          catalogBlock === 'live_round'
+            ? 'Official packs stay on the saved list during a live round.'
+            : 'Spotify rejected the catalog app credentials (invalid_client). No saved pack list yet.',
+      });
+    }
+
     if (forceRefresh) {
       const cd = catalogPacksManualRefreshState();
       if (!cd.allowed) {
@@ -19257,6 +19277,7 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
           if (stale && Array.isArray(stale.data.packs) && stale.data.packs.length > 0) {
             const is429 = isSpotifyHttp429(fetchErr);
             const badClient = isSpotifyInvalidClientError(fetchErr);
+            if (badClient) noteCatalogInvalidClient();
             routineServerLog(
               `[catalog] GET /api/spotify/catalog/packs?force=1: live fetch failed — returning stale Postgres cache${
                 is429 ? ' (429)' : badClient ? ' (invalid_client)' : ''
@@ -19281,6 +19302,7 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
             });
           }
         }
+        if (isSpotifyInvalidClientError(fetchErr)) noteCatalogInvalidClient();
         throw fetchErr;
       }
 
@@ -19290,6 +19312,7 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
 
       const packs = catalogResult.packs;
       const catalogPrefixDiscoverySkipped = catalogResult.catalogPrefixDiscoverySkipped === true;
+      catalogInvalidClientUntilMs = 0;
       if (packs.length === 0) {
         routineServerLog(
           catalogPrefixDiscoverySkipped
@@ -19347,6 +19370,7 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
         const stale = await loadCatalogPackSummariesCacheRow(cacheKey);
         if (stale && Array.isArray(stale.data.packs) && stale.data.packs.length > 0) {
           const badClient = isSpotifyInvalidClientError(fetchErr);
+          if (badClient) noteCatalogInvalidClient();
           routineServerLog(
             `[catalog] GET /api/spotify/catalog/packs: live fetch failed — returning stale Postgres cache${
               badClient ? ' (invalid_client)' : ''
@@ -19371,6 +19395,7 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
           });
         }
       }
+      if (isSpotifyInvalidClientError(fetchErr)) noteCatalogInvalidClient();
       throw fetchErr;
     }
 
@@ -19380,6 +19405,7 @@ app.get('/api/spotify/catalog/packs', async (req, res) => {
 
     const packs = catalogResult.packs;
     const catalogPrefixDiscoverySkipped = catalogResult.catalogPrefixDiscoverySkipped === true;
+    catalogInvalidClientUntilMs = 0;
     if (packs.length === 0) {
       routineServerLog(
         catalogPrefixDiscoverySkipped
