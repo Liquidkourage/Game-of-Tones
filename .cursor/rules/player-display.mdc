@@ -1,0 +1,21 @@
+---
+description: Universal Player Display Standards for every player-facing screen
+alwaysApply: true
+---
+
+# Universal Player Display Standards
+
+This applies to every existing and future player-facing screen.
+
+1. Design player-facing game interfaces mobile-first, to professional responsive application standards.
+2. Every player has the same gameplay information, controls, and functionality intended for them, regardless of screen size, device type, or orientation.
+3. Layouts adapt intelligently. They do not hide, truncate, overlap, or discard important content.
+4. Fit active gameplay within the viewport. Allow vertical scrolling when it is genuinely necessary. Never require horizontal page scrolling.
+5. Support phones, tablets, foldables, and desktops in both portrait and landscape.
+6. Keep text readable, contrast accessible, and touch targets at least 44×44 CSS pixels.
+7. Respect device safe areas, browser toolbars, notches, and dynamic viewport dimensions.
+8. Essential gameplay must not depend on hover, a device-specific feature, or a particular orientation.
+9. Test responsive layouts at widths of 320, 360, 375, 390, and 430 pixels, plus tablet and desktop sizes.
+10. Whenever a player-facing interface changes, check for overflow, clipping, inaccessible controls, and information loss.
+11. When screen space is insufficient, redesign the layout. Do not remove functionality.
+12. Player-facing UI work is not complete without that responsive validation.
