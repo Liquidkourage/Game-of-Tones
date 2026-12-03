@@ -15341,10 +15341,7 @@ app.post('/api/player/login', async (req, res) => {
   try {
     if (!db) return res.status(503).json({ error: 'database_required', message: 'DATABASE_URL is required.' });
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const row = await playerAccountsStore.authenticateAccount(db, {
-      email: body.email,
-      password: body.password,
-    });
+    const row = await lkAccounts.resolveGotLogin(db, body.email, body.password);
     const token = playerAuth.setPlayerSessionCookie(res, row.id);
     const stats = await playerAccountsStore.getStats(db, row.id);
     const recentRounds = playerAccountsStore.roundHistoryPublicRows(
@@ -15489,6 +15486,60 @@ app.post('/api/player/logout', (req, res) => {
   playerAuth.clearPlayerSessionCookie(res);
   lkAccounts.clearSharedCookie(res);
   res.json({ ok: true });
+});
+
+app.get('/api/player/lk-public', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const url = lkAccounts.isEnabled()
+    ? String(process.env.LK_ACCOUNTS_URL || '').trim().replace(/\/$/, '')
+    : '';
+  res.json({ lkAccountsUrl: url });
+});
+
+app.post('/api/player/password', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    if (!db) return res.status(503).json({ error: 'database_required', message: 'DATABASE_URL is required.' });
+    const uid = playerAuth.getPlayerUserIdFromRequest(req);
+    if (!uid) return res.status(401).json({ error: 'unauthorized', message: 'Sign in required' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+    if (newPassword.length < playerAuth.MIN_PASSWORD_LEN) {
+      return res.status(400).json({
+        error: 'invalid',
+        message: `Password must be at least ${playerAuth.MIN_PASSWORD_LEN} characters`,
+      });
+    }
+    const row = await playerAccountsStore.getAccountForLink(db, uid);
+    if (!row || !playerAuth.verifyPassword(currentPassword, row.password_hash)) {
+      return res.status(400).json({ error: 'invalid', message: 'Current password is incorrect.' });
+    }
+    const passwordHash = playerAuth.hashPassword(newPassword);
+    await playerAccountsStore.setPasswordHash(db, uid, passwordHash);
+    let shared = false;
+    try {
+      const synced = await lkAccounts.syncChangedPassword(
+        { ...row, password_hash: passwordHash },
+        currentPassword,
+      );
+      shared = synced.shared;
+      if (synced.id && row.lk_account_id !== synced.id) {
+        await playerAccountsStore.attachLkAccountId(db, uid, synced.id);
+      }
+    } catch (linkErr) {
+      console.error('lk password:', linkErr && linkErr.message ? linkErr.message : linkErr);
+    }
+    return res.json({
+      ok: true,
+      message: shared
+        ? 'Password updated for all Liquid Kourage games.'
+        : 'Password updated.',
+    });
+  } catch (e) {
+    console.error('POST /api/player/password:', e?.message || e);
+    res.status(400).json({ error: 'failed', message: e?.message || 'Could not change the password' });
+  }
 });
 
 app.post('/api/player/lk-bridge', async (req, res) => {

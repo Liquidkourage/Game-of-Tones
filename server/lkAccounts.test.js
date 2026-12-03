@@ -3,6 +3,24 @@ const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const lk = require('./lkAccounts');
 
+test('a linked game follows the shared password and an unlinked game does not', () => {
+  assert.equal(lk.decidePasswordSync({
+    hasLocal: true, localOk: false, linked: true, sharedExists: true, sharedOk: true, unavailable: false,
+  }), 'shared');
+  assert.equal(lk.decidePasswordSync({
+    hasLocal: true, localOk: true, linked: true, sharedExists: true, sharedOk: false, unavailable: false,
+  }), 'stale');
+  assert.equal(lk.decidePasswordSync({
+    hasLocal: true, localOk: false, linked: false, sharedExists: true, sharedOk: true, unavailable: false,
+  }), 'reject');
+  assert.equal(lk.decidePasswordSync({
+    hasLocal: true, localOk: true, linked: false, sharedExists: true, sharedOk: false, unavailable: false,
+  }), 'local');
+  assert.equal(lk.decidePasswordSync({
+    hasLocal: false, localOk: false, linked: false, sharedExists: true, sharedOk: true, unavailable: false,
+  }), 'create');
+});
+
 test('the bridge stays off unless every setting is present', () => {
   assert.equal(lk.isEnabled({ url: '', serviceKey: 'k', jwtSecret: 's' }), false);
   assert.equal(lk.isEnabled({ url: 'https://accounts.example', serviceKey: '', jwtSecret: 's' }), false);

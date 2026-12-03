@@ -57,6 +57,8 @@ const PlayerAccountGate: React.FC<Props> = ({
   const [avatarDraft, setAvatarDraft] = useState(() => readGuestAvatar());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => initialError);
+  const [accountsUrl, setAccountsUrl] = useState('');
+  const [resetNote, setResetNote] = useState('');
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const disclosureBtnRef = useRef<HTMLButtonElement | null>(null);
   const disclosureCloseRef = useRef<HTMLButtonElement | null>(null);
@@ -88,6 +90,42 @@ const PlayerAccountGate: React.FC<Props> = ({
   const closeDisclosure = () => {
     setDisclosureOpen(false);
     window.setTimeout(() => disclosureBtnRef.current?.focus(), 0);
+  };
+
+  useEffect(() => {
+    let cancel = false;
+    void fetch(`${API_BASE || ''}/api/player/lk-public`)
+      .then((res) => res.json())
+      .then((body) => {
+        if (!cancel && body && typeof body.lkAccountsUrl === 'string') setAccountsUrl(body.lkAccountsUrl);
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  const sendReset = async () => {
+    if (!accountsUrl || !email.trim()) {
+      setResetNote('Enter the email on the account.');
+      return;
+    }
+    setBusy(true);
+    setResetNote('');
+    try {
+      const res = await fetch(`${accountsUrl}/v1/password/forgot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || 'Could not send the reset email.');
+      setResetNote(body.message || 'If that email has an account, we sent a reset link.');
+    } catch (err) {
+      setResetNote(err instanceof Error ? err.message : 'Could not send the reset email.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submitAccount = async () => {
@@ -348,6 +386,20 @@ const PlayerAccountGate: React.FC<Props> = ({
             <p style={{ margin: '12px 0 0', fontSize: '0.82rem', opacity: 0.7 }}>
               Password must be at least 8 characters.
             </p>
+            {mode === 'login' && accountsUrl ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ width: '100%', marginTop: 10, minHeight: 44 }}
+                disabled={busy}
+                onClick={() => void sendReset()}
+              >
+                Email me a reset link
+              </button>
+            ) : null}
+            {resetNote ? (
+              <p style={{ margin: '10px 0 0', fontSize: '0.9rem' }} role="status">{resetNote}</p>
+            ) : null}
           </>
         )}
       </div>

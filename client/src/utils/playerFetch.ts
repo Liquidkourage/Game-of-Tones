@@ -161,6 +161,17 @@ export async function playerLogout(): Promise<void> {
   }
 }
 
+export async function changePlayerPassword(currentPassword: string, newPassword: string): Promise<string> {
+  const res = await playerFetch(`${API_BASE || ''}/api/player/password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { message?: string };
+  if (!res.ok) throw new Error(body.message || 'Could not change the password');
+  return body.message || 'Password updated.';
+}
+
 export async function updatePlayerDisplayName(displayName: string): Promise<{
   user: PlayerAccountUser;
 }> {

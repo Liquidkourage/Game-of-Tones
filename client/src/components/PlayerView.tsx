@@ -8,6 +8,7 @@ import {
   fetchPlayerSession,
   getPlayerJwt,
   playerLogout,
+  changePlayerPassword,
   updatePlayerDisplayName,
   type PlayerAccountUser,
   type PlayerAchievement,
@@ -442,6 +443,10 @@ const PlayerView: React.FC = () => {
   const [displayNameDraft, setDisplayNameDraft] = useState('');
   const [displayNameBusy, setDisplayNameBusy] = useState(false);
   const [displayNameError, setDisplayNameError] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordMessage, setPasswordMessage] = useState<string | null>(null);
   const [playerAvatar, setPlayerAvatar] = useState<string>(() => readGuestAvatar());
 
   const [socket, setSocket] = useState<any>(null);
@@ -968,6 +973,22 @@ const PlayerView: React.FC = () => {
     if (recentRounds !== undefined) setPlayerRecentRounds(recentRounds);
     if (achievements !== undefined) setPlayerAchievements(achievements);
     setJoinReady(true);
+  };
+
+  const savePassword = async () => {
+    if (!playerAccount) return;
+    setPasswordBusy(true);
+    setPasswordMessage(null);
+    try {
+      const message = await changePlayerPassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setPasswordMessage(message);
+    } catch (err) {
+      setPasswordMessage(err instanceof Error ? err.message : 'Could not change the password');
+    } finally {
+      setPasswordBusy(false);
+    }
   };
 
   const saveDisplayName = async () => {
@@ -3825,6 +3846,43 @@ const PlayerView: React.FC = () => {
                         <p className="player-v2-profile-error" role="alert">
                           {displayNameError}
                         </p>
+                      ) : null}
+                      <label className="player-v2-profile-name-field">
+                        <span className="player-v2-profile-name-label">Current password</span>
+                        <input
+                          type="password"
+                          className="player-v2-profile-input"
+                          autoComplete="current-password"
+                          value={currentPassword}
+                          onChange={(e) => {
+                            setCurrentPassword(e.target.value);
+                            setPasswordMessage(null);
+                          }}
+                        />
+                      </label>
+                      <label className="player-v2-profile-name-field">
+                        <span className="player-v2-profile-name-label">New password</span>
+                        <input
+                          type="password"
+                          className="player-v2-profile-input"
+                          autoComplete="new-password"
+                          value={newPassword}
+                          onChange={(e) => {
+                            setNewPassword(e.target.value);
+                            setPasswordMessage(null);
+                          }}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="player-v2-inline-button"
+                        disabled={passwordBusy || currentPassword.length < 1 || newPassword.length < 8}
+                        onClick={() => void savePassword()}
+                      >
+                        {passwordBusy ? 'Saving…' : 'Change password'}
+                      </button>
+                      {passwordMessage ? (
+                        <p className="player-v2-sheet-note" role="status">{passwordMessage}</p>
                       ) : null}
                       <div className="player-v2-profile-name-field" style={{ marginTop: 12 }}>
                         <span className="player-v2-profile-name-label">Avatar</span>

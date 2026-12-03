@@ -380,6 +380,17 @@ async function findAccountByEmail(db, email) {
   return r.rows[0] || null;
 }
 
+async function setPasswordHash(db, playerId, passwordHash) {
+  if (!db || playerId == null || !passwordHash) return;
+  await ensurePlayerAccountTables(db);
+  await db.query(
+    `UPDATE player_accounts
+     SET password_hash = $2, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1`,
+    [playerId, passwordHash]
+  );
+}
+
 async function attachLkAccountId(db, playerId, lkAccountId) {
   if (!db || playerId == null || !lkAccountId) return;
   await ensurePlayerAccountTables(db);
@@ -405,7 +416,7 @@ async function createFromSharedIdentity(db, { email, passwordHash, displayName, 
     const r = await db.query(
       `INSERT INTO player_accounts (email, password_hash, display_name, avatar, lk_account_id)
        VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, email, display_name, avatar, lk_account_id, created_at`,
+       RETURNING id, email, password_hash, display_name, avatar, lk_account_id, created_at`,
       [normalizedEmail, passwordHash, name, avatarValue, lkAccountId]
     );
     await ensureStatsRow(db, r.rows[0].id);
@@ -470,6 +481,7 @@ module.exports = {
   getAccountForLink,
   findByLkAccountId,
   findAccountByEmail,
+  setPasswordHash,
   attachLkAccountId,
   createFromSharedIdentity,
   updateDisplayName,

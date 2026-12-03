@@ -28,6 +28,136 @@ function bridgeHint() {
   return isEnabled() ? { lkBridge: true } : {};
 }
 
+const INVALID_PASSWORD = 'Invalid email or password';
+const STALE_PASSWORD = 'That password was changed. Sign in with your current Liquid Kourage password.';
+
+function decidePasswordSync({ hasLocal, localOk, linked, sharedExists, sharedOk, unavailable }) {
+  if (!hasLocal) {
+    if (unavailable || !sharedOk) return 'reject';
+    return 'create';
+  }
+  if (unavailable || !sharedExists) return localOk ? 'local' : 'reject';
+  if (sharedOk && (localOk || linked)) return 'shared';
+  if (!sharedOk && linked) return 'stale';
+  if (localOk) return 'local';
+  return 'reject';
+}
+
+function verifySharedPassword(password, stored) {
+  if (!stored || typeof stored !== 'string') return false;
+  const parts = stored.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  try {
+    const actual = crypto.scryptSync(String(password), parts[1], 64);
+    const expected = Buffer.from(parts[2], 'hex');
+    if (actual.length !== expected.length) return false;
+    return crypto.timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
+}
+
+async function lookupIdentity(email) {
+  if (!isEnabled() || !email) return { unavailable: false, identity: null };
+  try {
+    const env = currentEnv();
+    const response = await fetch(`${env.url}/v1/internal/lookup`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-LK-Service-Key': env.serviceKey,
+      },
+      body: JSON.stringify({ email }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (response.status === 404) return { unavailable: false, identity: null };
+    if (!response.ok) return { unavailable: true, identity: null };
+    return { unavailable: false, identity: await response.json() };
+  } catch {
+    return { unavailable: true, identity: null };
+  }
+}
+
+async function resolveGotLogin(db, email, password) {
+  const local = await playerAccounts.findAccountByEmail(db, email);
+  const localOk = !!(local && playerAuth.verifyPassword(String(password), local.password_hash));
+  const looked = await lookupIdentity(local ? local.email : email);
+  const identity = looked.identity;
+  const sharedOk = !!(identity && verifySharedPassword(password, identity.passwordHash));
+  const linked = !!(local && identity && local.lk_account_id && local.lk_account_id === identity.id);
+  const action = decidePasswordSync({
+    hasLocal: !!local,
+    localOk,
+    linked,
+    sharedExists: !!identity,
+    sharedOk,
+    unavailable: looked.unavailable,
+  });
+  if (action === 'reject') {
+    const err = new Error(INVALID_PASSWORD);
+    err.statusCode = 401;
+    throw err;
+  }
+  if (action === 'stale') {
+    const err = new Error(STALE_PASSWORD);
+    err.statusCode = 401;
+    throw err;
+  }
+  if (action === 'create') {
+    return playerAccounts.createFromSharedIdentity(db, {
+      email: identity.email,
+      passwordHash: identity.passwordHash,
+      displayName: identity.displayName,
+      avatar: identity.avatar,
+      lkAccountId: identity.id,
+    });
+  }
+  if (action === 'shared') {
+    if (local.password_hash !== identity.passwordHash) {
+      await playerAccounts.setPasswordHash(db, local.id, identity.passwordHash);
+    }
+    if (local.lk_account_id !== identity.id) {
+      await playerAccounts.attachLkAccountId(db, local.id, identity.id);
+    }
+    return playerAccounts.getAccountForLink(db, local.id);
+  }
+  return local;
+}
+
+async function syncChangedPassword(row, currentPassword) {
+  if (!isEnabled() || !row || !row.password_hash || !row.email) return { shared: false, id: null };
+  const env = currentEnv();
+  if (row.lk_account_id) {
+    const response = await fetch(`${env.url}/v1/internal/password`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-LK-Service-Key': env.serviceKey,
+      },
+      body: JSON.stringify({ id: row.lk_account_id, passwordHash: row.password_hash }),
+      signal: AbortSignal.timeout(4000),
+    });
+    return { shared: response.ok, id: row.lk_account_id };
+  }
+  const response = await fetch(`${env.url}/v1/internal/password/rotate`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-LK-Service-Key': env.serviceKey,
+    },
+    body: JSON.stringify({
+      email: row.email,
+      currentPassword,
+      passwordHash: row.password_hash,
+    }),
+    signal: AbortSignal.timeout(4000),
+  });
+  if (!response.ok) return { shared: false, id: null };
+  const body = await response.json().catch(() => ({}));
+  if (body.conflict || !body.id) return { shared: false, id: null };
+  return { shared: true, id: body.id };
+}
+
 function interpretUpsert(body) {
   if (!body || body.conflict || !body.exchangeCode || !body.user || !body.user.id) return null;
   return {
@@ -204,6 +334,9 @@ module.exports = {
   readLkCookie,
   identityIdFromToken,
   publishFromGotAccount,
+  decidePasswordSync,
+  resolveGotLogin,
+  syncChangedPassword,
   bridgeSession,
   pushProfile,
   adoptLinkedPlayer,
