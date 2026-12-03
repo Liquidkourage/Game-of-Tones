@@ -67,6 +67,13 @@ async function ensurePlayerAccountTables(db) {
   await db.query(`
     ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS avatar TEXT NOT NULL DEFAULT ''
   `);
+  await db.query(`
+    ALTER TABLE player_accounts ADD COLUMN IF NOT EXISTS lk_account_id TEXT
+  `);
+  await db.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_player_accounts_lk_account_id
+    ON player_accounts (lk_account_id) WHERE lk_account_id IS NOT NULL
+  `);
   await playerAchievements.ensureAchievementTable(db);
   return true;
 }
@@ -95,7 +102,7 @@ async function createAccount(db, { email, password, displayName }) {
     const r = await db.query(
       `INSERT INTO player_accounts (email, password_hash, display_name)
        VALUES ($1, $2, $3)
-       RETURNING id, email, display_name, avatar, created_at`,
+       RETURNING id, email, password_hash, display_name, avatar, lk_account_id, created_at`,
       [normalizedEmail, passwordHash, name]
     );
     const row = r.rows[0];
@@ -135,7 +142,7 @@ async function getAccountById(db, id) {
   if (!db || id == null) return null;
   await ensurePlayerAccountTables(db);
   const r = await db.query(
-    'SELECT id, email, display_name, avatar, created_at FROM player_accounts WHERE id = $1',
+    'SELECT id, email, display_name, avatar, lk_account_id, created_at FROM player_accounts WHERE id = $1',
     [id]
   );
   return r.rows[0] || null;
@@ -165,7 +172,7 @@ async function updateProfile(db, playerUserId, { displayName, avatar } = {}) {
   const r = await db.query(
     `UPDATE player_accounts SET ${sets.join(', ')}
      WHERE id = $1
-     RETURNING id, email, display_name, avatar, created_at`,
+     RETURNING id, email, display_name, avatar, lk_account_id, created_at`,
     params
   );
   if (r.rows.length === 0) throw new Error('Account not found');
@@ -338,6 +345,83 @@ async function recordBingoWon(db, playerUserId, ctx) {
   return syncAchievementsFromStats(db, playerUserId);
 }
 
+async function getAccountForLink(db, id) {
+  if (!db || id == null) return null;
+  await ensurePlayerAccountTables(db);
+  const r = await db.query(
+    `SELECT id, email, password_hash, display_name, avatar, lk_account_id
+     FROM player_accounts WHERE id = $1`,
+    [id]
+  );
+  return r.rows[0] || null;
+}
+
+async function findByLkAccountId(db, lkAccountId) {
+  if (!db || !lkAccountId) return null;
+  await ensurePlayerAccountTables(db);
+  const r = await db.query(
+    `SELECT id, email, password_hash, display_name, avatar, lk_account_id
+     FROM player_accounts WHERE lk_account_id = $1`,
+    [lkAccountId]
+  );
+  return r.rows[0] || null;
+}
+
+async function findAccountByEmail(db, email) {
+  if (!db) return null;
+  await ensurePlayerAccountTables(db);
+  const normalizedEmail = playerAuth.normalizeEmail(email);
+  if (!normalizedEmail) return null;
+  const r = await db.query(
+    `SELECT id, email, password_hash, display_name, avatar, lk_account_id
+     FROM player_accounts WHERE email = $1`,
+    [normalizedEmail]
+  );
+  return r.rows[0] || null;
+}
+
+async function attachLkAccountId(db, playerId, lkAccountId) {
+  if (!db || playerId == null || !lkAccountId) return;
+  await ensurePlayerAccountTables(db);
+  await db.query(
+    `UPDATE player_accounts
+     SET lk_account_id = $2, updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1 AND (lk_account_id IS NULL OR lk_account_id = $2)`,
+    [playerId, lkAccountId]
+  );
+}
+
+async function createFromSharedIdentity(db, { email, passwordHash, displayName, avatar, lkAccountId }) {
+  if (!db) throw new Error('DATABASE_URL is required for player accounts');
+  await ensurePlayerAccountTables(db);
+  const normalizedEmail = playerAuth.normalizeEmail(email);
+  if (!playerAuth.isValidEmail(normalizedEmail)) throw new Error('Enter a valid email address');
+  if (!/^scrypt:[0-9a-f]+:[0-9a-f]+$/i.test(String(passwordHash || ''))) {
+    throw new Error('Shared account could not be linked');
+  }
+  const name = normalizeDisplayName(displayName || normalizedEmail.split('@')[0]);
+  const avatarValue = typeof avatar === 'string' && avatar.length <= 2048 ? avatar : '';
+  try {
+    const r = await db.query(
+      `INSERT INTO player_accounts (email, password_hash, display_name, avatar, lk_account_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id, email, display_name, avatar, lk_account_id, created_at`,
+      [normalizedEmail, passwordHash, name, avatarValue, lkAccountId]
+    );
+    await ensureStatsRow(db, r.rows[0].id);
+    return r.rows[0];
+  } catch (e) {
+    if (e && e.code === '23505') {
+      const existing = await findAccountByEmail(db, normalizedEmail);
+      if (existing && existing.password_hash === passwordHash) {
+        await attachLkAccountId(db, existing.id, lkAccountId);
+        return existing;
+      }
+    }
+    throw e;
+  }
+}
+
 function accountPublicRow(row) {
   if (!row) return null;
   return {
@@ -383,6 +467,11 @@ module.exports = {
   createAccount,
   authenticateAccount,
   getAccountById,
+  getAccountForLink,
+  findByLkAccountId,
+  findAccountByEmail,
+  attachLkAccountId,
+  createFromSharedIdentity,
   updateDisplayName,
   updateProfile,
   getStats,

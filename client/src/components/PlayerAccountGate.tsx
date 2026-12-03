@@ -6,6 +6,7 @@ import {
   PlayerStats,
   PlayerRoundHistory,
   playerFetch,
+  bridgeLkSession,
   setPlayerJwt,
   updatePlayerProfile,
 } from '../utils/playerFetch';
@@ -108,6 +109,7 @@ const PlayerAccountGate: React.FC<Props> = ({
         return;
       }
       if (j.token) setPlayerJwt(String(j.token));
+      if (j.lkBridge) void bridgeLkSession();
       if (j.user) {
         const user = j.user as PlayerAccountUser;
         if (avatarDraft && mode === 'signup') {

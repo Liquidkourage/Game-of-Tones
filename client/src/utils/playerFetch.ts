@@ -67,6 +67,50 @@ export function playerFetch(input: string, init?: RequestInit): Promise<Response
   return fetch(input, { credentials: 'include', ...init, headers });
 }
 
+const LK_URL_KEY = 'lk_accounts_url';
+
+function rememberLkUrl(url: string | undefined): void {
+  if (!url) return;
+  try {
+    localStorage.setItem(LK_URL_KEY, url.replace(/\/$/, ''));
+  } catch {
+    /* ignore */
+  }
+}
+
+function readLkUrl(): string {
+  try {
+    return localStorage.getItem(LK_URL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+/** Copy a Game of Tones login into the shared cookie. Failure leaves the game login alone. */
+export async function bridgeLkSession(): Promise<void> {
+  try {
+    const res = await playerFetch(`${API_BASE || ''}/api/player/lk-bridge`, { method: 'POST' });
+    const j = (await res.json().catch(() => ({}))) as { lkAccountsUrl?: string; lkExchange?: string };
+    if (!j.lkAccountsUrl || !j.lkExchange) return;
+    rememberLkUrl(j.lkAccountsUrl);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 4000);
+    try {
+      await fetch(`${j.lkAccountsUrl.replace(/\/$/, '')}/v1/session`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: j.lkExchange }),
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    /* the game session is already valid */
+  }
+}
+
 export async function fetchPlayerSession(): Promise<{
   user: PlayerAccountUser | null;
   stats: PlayerStats | null;
@@ -84,8 +128,10 @@ export async function fetchPlayerSession(): Promise<{
     recentRounds?: PlayerRoundHistory[];
     achievements?: PlayerAchievement[];
     playerToken?: string;
+    lkBridge?: boolean;
   };
   if (j.playerToken) setPlayerJwt(j.playerToken);
+  if (j.user && j.lkBridge) void bridgeLkSession();
   return {
     user: j.user ?? null,
     stats: j.stats ?? null,
@@ -96,11 +142,18 @@ export async function fetchPlayerSession(): Promise<{
 }
 
 export async function playerLogout(): Promise<void> {
+  const lkUrl = readLkUrl();
   clearPlayerJwt();
   try {
     await playerFetch(`${API_BASE || ''}/api/player/logout`, { method: 'POST' });
   } catch {
     /* ignore */
+  }
+  if (!lkUrl) return;
+  try {
+    await fetch(`${lkUrl}/v1/logout`, { method: 'POST', credentials: 'include' });
+  } catch {
+    /* Game of Tones already cleared its own session */
   }
 }
 

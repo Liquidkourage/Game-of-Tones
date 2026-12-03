@@ -26,6 +26,7 @@ const hostPreferencesStore = require('./hostPreferences');
 const playersStore = require('./players');
 const playerAuth = require('./playerAuth');
 const playerAccountsStore = require('./playerAccounts');
+const lkAccounts = require('./lkAccounts');
 const playerAchievements = require('./playerAchievements');
 const songAliasesStore = require('./songAliases');
 const fiveByFifteenAssign = require('./fiveByFifteenAssign');
@@ -15312,6 +15313,7 @@ app.post('/api/player/signup', async (req, res) => {
       stats: playerAccountsStore.statsPublicRow(stats),
       recentRounds,
       achievements,
+      ...lkAccounts.bridgeHint(),
     });
   } catch (e) {
     console.error('POST /api/player/signup:', e?.message || e);
@@ -15340,6 +15342,7 @@ app.post('/api/player/login', async (req, res) => {
       stats: playerAccountsStore.statsPublicRow(stats),
       recentRounds,
       achievements,
+      ...lkAccounts.bridgeHint(),
     });
   } catch (e) {
     console.error('POST /api/player/login:', e?.message || e);
@@ -15350,7 +15353,19 @@ app.post('/api/player/login', async (req, res) => {
 app.get('/api/player/me', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
   try {
-    const uid = playerAuth.getPlayerUserIdFromRequest(req);
+    let uid = playerAuth.getPlayerUserIdFromRequest(req);
+    let adoptedToken = null;
+    if (!uid) {
+      try {
+        const adopted = await lkAccounts.adoptLinkedPlayer(db, req, res);
+        if (adopted && adopted.playerId != null) {
+          uid = adopted.playerId;
+          adoptedToken = adopted.token;
+        }
+      } catch (adoptErr) {
+        console.error('lk adopt:', adoptErr?.message || adoptErr);
+      }
+    }
     if (!uid) return res.json({ user: null });
     if (!db) {
       return res.json({
@@ -15373,7 +15388,8 @@ app.get('/api/player/me', async (req, res) => {
       stats: playerAccountsStore.statsPublicRow(stats),
       recentRounds,
       achievements,
-      ...(rawJwt ? { playerToken: rawJwt } : {}),
+      ...(rawJwt ? { playerToken: rawJwt } : adoptedToken ? { playerToken: adoptedToken } : {}),
+      ...lkAccounts.bridgeHint(),
     });
   } catch (e) {
     console.error('GET /api/player/me:', e?.message || e);
@@ -15405,6 +15421,11 @@ app.patch('/api/player/profile', async (req, res) => {
       patch.avatar = avatarVal == null ? '' : avatarVal;
     }
     const row = await playerAccountsStore.updateProfile(db, uid, patch);
+    try {
+      await lkAccounts.pushProfile(row);
+    } catch (linkErr) {
+      console.error('lk profile:', linkErr?.message || linkErr);
+    }
     return res.json({
       ok: true,
       user: playerAccountsStore.accountPublicRow(row),
@@ -15427,6 +15448,11 @@ app.post('/api/player/avatar', async (req, res) => {
     const uid = playerAuth.getPlayerUserIdFromRequest(req);
     if (uid != null && db) {
       const row = await playerAccountsStore.updateProfile(db, uid, { avatar });
+      try {
+        await lkAccounts.pushProfile(row);
+      } catch (linkErr) {
+        console.error('lk avatar:', linkErr?.message || linkErr);
+      }
       return res.json({
         ok: true,
         avatar,
@@ -15443,7 +15469,26 @@ app.post('/api/player/avatar', async (req, res) => {
 app.post('/api/player/logout', (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
   playerAuth.clearPlayerSessionCookie(res);
+  lkAccounts.clearSharedCookie(res);
   res.json({ ok: true });
+});
+
+app.post('/api/player/lk-bridge', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    const uid = playerAuth.getPlayerUserIdFromRequest(req);
+    if (!uid || !db || !lkAccounts.isEnabled()) return res.json({ ok: true });
+    const linked = await lkAccounts.bridgeSession(db, uid);
+    if (!linked) return res.json({ ok: true });
+    return res.json({
+      ok: true,
+      lkAccountsUrl: linked.accountsUrl,
+      lkExchange: linked.exchangeCode,
+    });
+  } catch (e) {
+    console.error('POST /api/player/lk-bridge:', e?.message || e);
+    return res.json({ ok: true });
+  }
 });
 
 app.get('/api/auth/me', async (req, res) => {
