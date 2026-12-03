@@ -107,7 +107,7 @@ async function fetchIdentity(id) {
   return response.json();
 }
 
-async function publishFromGotAccount(db, row) {
+async function publishFromGotAccount(db, row, password) {
   if (!isEnabled() || !db || !row || !row.password_hash || !row.email || row.id == null) return null;
   const env = currentEnv();
   const avatar = shortAvatar(row.avatar);
@@ -122,6 +122,7 @@ async function publishFromGotAccount(db, row) {
       passwordHash: row.password_hash,
       displayName: row.display_name,
       ...(avatar !== undefined ? { avatar } : {}),
+      ...(typeof password === 'string' && password ? { password } : {}),
     }),
     signal: AbortSignal.timeout(4000),
   });

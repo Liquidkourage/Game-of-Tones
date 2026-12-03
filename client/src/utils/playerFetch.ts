@@ -87,25 +87,29 @@ function readLkUrl(): string {
 }
 
 /** Copy a Game of Tones login into the shared cookie. Failure leaves the game login alone. */
+export async function redeemLkExchange(accountsUrl?: string, exchange?: string): Promise<void> {
+  if (!accountsUrl || !exchange) return;
+  rememberLkUrl(accountsUrl);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    await fetch(`${accountsUrl.replace(/\/$/, '')}/v1/session`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: exchange }),
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function bridgeLkSession(): Promise<void> {
   try {
     const res = await playerFetch(`${API_BASE || ''}/api/player/lk-bridge`, { method: 'POST' });
     const j = (await res.json().catch(() => ({}))) as { lkAccountsUrl?: string; lkExchange?: string };
-    if (!j.lkAccountsUrl || !j.lkExchange) return;
-    rememberLkUrl(j.lkAccountsUrl);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 4000);
-    try {
-      await fetch(`${j.lkAccountsUrl.replace(/\/$/, '')}/v1/session`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: j.lkExchange }),
-        signal: ctrl.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
+    await redeemLkExchange(j.lkAccountsUrl, j.lkExchange);
   } catch {
     /* the game session is already valid */
   }

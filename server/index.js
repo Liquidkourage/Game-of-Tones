@@ -15290,6 +15290,20 @@ app.get('/api/auth/google/callback', async (req, res) => {
   }
 });
 
+async function publishGotLogin(row, password) {
+  try {
+    return await lkAccounts.publishFromGotAccount(db, row, password);
+  } catch (error) {
+    console.error('lk login:', error && error.message ? error.message : error);
+    return null;
+  }
+}
+
+function sharedLoginPayload(linked) {
+  if (!linked) return {};
+  return { lkAccountsUrl: linked.accountsUrl, lkExchange: linked.exchangeCode };
+}
+
 /** Player accounts (email/password) — separate from host Google OAuth. */
 app.post('/api/player/signup', async (req, res) => {
   try {
@@ -15306,6 +15320,7 @@ app.post('/api/player/signup', async (req, res) => {
       await playerAccountsStore.listRecentRounds(db, row.id, 10),
     );
     const achievements = await playerAccountsStore.syncAchievementsFromStats(db, row.id);
+    const linked = await publishGotLogin(row, body.password);
     return res.json({
       ok: true,
       token,
@@ -15314,6 +15329,7 @@ app.post('/api/player/signup', async (req, res) => {
       recentRounds,
       achievements,
       ...lkAccounts.bridgeHint(),
+      ...sharedLoginPayload(linked),
     });
   } catch (e) {
     console.error('POST /api/player/signup:', e?.message || e);
@@ -15335,6 +15351,7 @@ app.post('/api/player/login', async (req, res) => {
       await playerAccountsStore.listRecentRounds(db, row.id, 10),
     );
     const achievements = await playerAccountsStore.syncAchievementsFromStats(db, row.id);
+    const linked = await publishGotLogin(row, body.password);
     return res.json({
       ok: true,
       token,
@@ -15343,6 +15360,7 @@ app.post('/api/player/login', async (req, res) => {
       recentRounds,
       achievements,
       ...lkAccounts.bridgeHint(),
+      ...sharedLoginPayload(linked),
     });
   } catch (e) {
     console.error('POST /api/player/login:', e?.message || e);
