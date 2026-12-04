@@ -5,7 +5,9 @@ const SpotifyService = require('./spotify');
 const {
   isAudibleNearEarlyStart,
   isProgressAlignedWithEarlyStart,
+  isFreshStartForRequestedPosition,
   playbackItemMatchesTrackId,
+  playbackItemMatchesSongMeta,
 } = SpotifyService;
 
 describe('isAudibleNearEarlyStart', () => {
@@ -56,5 +58,43 @@ describe('isProgressAlignedWithEarlyStart', () => {
 
   it('rejects progress stuck near zero when Early is mid-track', () => {
     assert.equal(isProgressAlignedWithEarlyStart(400, 18000), false);
+  });
+});
+
+describe('playbackItemMatchesSongMeta', () => {
+  const remaster = {
+    id: '2wSAWEYUHkt92X4SBAPqZE',
+    name: 'Karma Chameleon - Remastered 2002',
+    artists: [{ name: 'Culture Club' }],
+  };
+  const called = { name: 'Karma Chameleon', artist: 'Culture Club' };
+
+  it('treats a remaster as the same song when Spotify omits linked_from', () => {
+    assert.equal(playbackItemMatchesSongMeta(remaster, called), true);
+  });
+
+  it('rejects a different song that merely started at the same time', () => {
+    assert.equal(
+      playbackItemMatchesSongMeta(
+        { id: 'other', name: 'War Pigs', artists: [{ name: 'Black Sabbath' }] },
+        called,
+      ),
+      false,
+    );
+  });
+
+  it('rejects the same title by a different artist', () => {
+    assert.equal(
+      playbackItemMatchesSongMeta(
+        { id: 'cover', name: 'Karma Chameleon', artists: [{ name: 'Someone Else' }] },
+        called,
+      ),
+      false,
+    );
+  });
+
+  it('accepts a from-the-top start and rejects audio already minutes in', () => {
+    assert.equal(isFreshStartForRequestedPosition(541, 0), true);
+    assert.equal(isFreshStartForRequestedPosition(180000, 0), false);
   });
 });

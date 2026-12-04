@@ -3,7 +3,7 @@ const https = require('https');
 const pl = require('./spotifyPipelineLog');
 const showLog = require('./showLog');
 const webApi = require('./spotifyWebApiMeter');
-const { cleanArtistName } = require('./songTitleCleaner');
+const { cleanArtistName, cleanSongTitle } = require('./songTitleCleaner');
 
 /**
  * Web API base URL and path shapes follow the official OpenAPI schema:
@@ -56,6 +56,50 @@ function isProgressAlignedWithEarlyStart(progressMs, wantMs) {
   const prog = Number(progressMs || 0);
   if (!(early > 0) || !Number.isFinite(prog)) return false;
   return prog >= early - 2500 && prog <= early + 12000;
+}
+
+function songLabelKey(value) {
+  const cleaned = cleanSongTitle(typeof value === 'string' ? value : '');
+  return String(cleaned || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function playbackItemArtistLabel(item) {
+  if (!item || typeof item !== 'object') return '';
+  if (Array.isArray(item.artists) && item.artists.length > 0) {
+    return item.artists
+      .map((artist) => (artist && artist.name ? String(artist.name) : ''))
+      .filter(Boolean)
+      .join(', ');
+  }
+  return typeof item.artist === 'string' ? item.artist : '';
+}
+
+/**
+ * Same song, different Spotify release (original vs remaster) when Connect omits linked_from.
+ * Titles are compared after the display cleaner strips "Remastered 2002" and similar tags.
+ * Both title and artist must match, so a different song that just started is not accepted.
+ */
+function playbackItemMatchesSongMeta(item, song) {
+  if (!item || !song) return false;
+  const wantName = songLabelKey(song.name);
+  const gotName = songLabelKey(item.name);
+  if (!wantName || wantName.length < 3 || wantName !== gotName) return false;
+  const wantArtist = songLabelKey(cleanArtistName(song.artist || ''));
+  const gotArtist = songLabelKey(cleanArtistName(playbackItemArtistLabel(item)));
+  if (!wantArtist || !gotArtist) return false;
+  return gotArtist === wantArtist || gotArtist.startsWith(wantArtist) || wantArtist.startsWith(gotArtist);
+}
+
+/** Progress that could have come from the play we just issued, including a relink that started at 0. */
+function isFreshStartForRequestedPosition(progressMs, positionMs) {
+  const prog = Number(progressMs || 0);
+  const want = Math.max(0, Math.floor(Number(positionMs) || 0));
+  if (!Number.isFinite(prog) || prog < 0) return false;
+  if (want <= 0) return prog <= 12000;
+  if (isProgressAlignedWithEarlyStart(prog, want)) return true;
+  return prog < 2500;
 }
 
 /**
@@ -1941,6 +1985,33 @@ class SpotifyService {
           );
           return true;
         }
+        // Same song, other Spotify release (remaster), including a start at 0ms.
+        // Early-only progress matching cannot see this: every fresh start sits near 0.
+        if (
+          snap.playing &&
+          snap.itemId &&
+          playbackItemMatchesSongMeta(snap.state?.item, options.expectedSong) &&
+          isFreshStartForRequestedPosition(snap.progressMs, positionMs)
+        ) {
+          if (
+            positionMs > 0 &&
+            snap.progressMs < 2500 &&
+            Math.abs(snap.progressMs - positionMs) > 4000
+          ) {
+            try {
+              await this.seekToPosition(positionMs, deviceId);
+              routineSpotifyLog(
+                `🎯 startPlayback ${label}#${attempt}: same-song relink seek to Early ${positionMs}ms`,
+              );
+            } catch (_) {
+              /* keep the relinked recording from the start rather than wipe it */
+            }
+          }
+          routineSpotifyLog(
+            `✅ startPlayback ${label}#${attempt}: same-song catalog relink (item=${snap.itemId} want=${trackId || 'n/a'} "${snap.state?.item?.name || ''}") — success`,
+          );
+          return true;
+        }
       }
       return false;
     };
@@ -2891,8 +2962,10 @@ Object.assign(SpotifyService, {
   resolvePlaylistTracksCacheAction,
   NON_ESSENTIAL_WEB_API_CALLERS,
   playbackItemMatchesTrackId,
+  playbackItemMatchesSongMeta,
   isAudibleNearEarlyStart,
   isProgressAlignedWithEarlyStart,
+  isFreshStartForRequestedPosition,
   normalizeSpotifyTrackId,
 });
 module.exports = SpotifyService; 

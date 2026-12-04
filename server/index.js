@@ -1449,10 +1449,9 @@ async function replayCurrentSnippet(roomId, deviceId) {
       routineServerLog(`✅ Bump seek completed in ${Date.now() - t0}ms (same track)`);
     } else if (sp) {
       // Lean restart: no transfer retries, no 800ms volume settle. Never bind@0 after audible Early.
-      await sp.startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, {
-        ...songSpotifyPlaybackContextOptions(song),
+      await sp.startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, songSpotifyPlaybackOptions(song, {
         allowBindAtZero: false,
-      });
+      }));
       routineServerLog(`✅ Bump startPlayback completed in ${Date.now() - t0}ms`);
     } else {
       return { ok: false, error: 'no_spotify', songIndex: idx };
@@ -1995,10 +1994,9 @@ async function playSongAtIndex(roomId, deviceId, songIndex, options = {}) {
       }
       room.currentSongIndex = songIndex;
       room.currentSongStartMs = startMs;
-      await spotifyFor(roomId).startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, {
-        ...songSpotifyPlaybackContextOptions(song),
+      await spotifyFor(roomId).startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, songSpotifyPlaybackOptions(song, {
         allowBindAtZero: false,
-      });
+      }));
       try {
         await spotifyFor(roomId).setRepeatState('track', targetDeviceId);
       } catch (repeatErr) {
@@ -5246,6 +5244,7 @@ function connectMatchesCalledClip(state, room) {
   const songId = room?.currentSong?.id;
   if (!songId || !state) return false;
   if (SpotifyService.playbackItemMatchesTrackId(state.item, songId)) return true;
+  if (SpotifyService.playbackItemMatchesSongMeta(state.item, room.currentSong)) return true;
   if (!state.is_playing) return false;
   const prog = Number(state.progress_ms || 0);
   const wantMs = Number(room.currentSongStartMs || 0);
@@ -5484,6 +5483,7 @@ function startSimpleContextMonitor(roomId, deviceId) {
         expectedTrackId &&
         currentTrackId &&
         currentTrackId !== expectedTrackId &&
+        !SpotifyService.playbackItemMatchesSongMeta(state?.item, room.currentSong) &&
         room.temporaryPlaylistId &&
         typeof room.currentSongIndex === 'number'
       ) {
@@ -5563,7 +5563,7 @@ function startSimpleContextMonitor(roomId, deviceId) {
             restoreDevice,
             [`spotify:track:${expectedTrackId}`],
             startMs,
-            { ...songSpotifyPlaybackContextOptions(room.currentSong), allowBindAtZero: false },
+            songSpotifyPlaybackOptions(room.currentSong, { allowBindAtZero: false }),
           );
           try {
             await spotifyFor(roomId).setRepeatState('track', restoreDevice);
@@ -5882,7 +5882,7 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
         resolvedDeviceId,
         [`spotify:track:${nextSong.id}`],
         room.currentSongStartMs,
-        { ...songSpotifyPlaybackContextOptions(nextSong), allowBindAtZero: false },
+        songSpotifyPlaybackOptions(nextSong, { allowBindAtZero: false }),
       );
     }
 
@@ -11772,6 +11772,18 @@ function songSpotifyPlaybackContextOptions(song) {
   };
 }
 
+/** Context plus the title/artist Tempo asked for, so a remaster with a different Spotify id still counts. */
+function songSpotifyPlaybackOptions(song, extra = {}) {
+  return {
+    ...songSpotifyPlaybackContextOptions(song),
+    expectedSong: {
+      name: song?.name || song?.customSongName || '',
+      artist: song?.artist || song?.artistName || '',
+    },
+    ...extra,
+  };
+}
+
 function makeFreeSpaceSquare() {
   return {
     position: '2-2',
@@ -14583,7 +14595,7 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
         targetDeviceId,
         [`spotify:track:${firstSong.id}`],
         startMs,
-        { ...songSpotifyPlaybackContextOptions(firstSong), allowBindAtZero: false },
+        songSpotifyPlaybackOptions(firstSong, { allowBindAtZero: false }),
       );
       try {
         await spotifyFor(roomId).setShuffleState(false, targetDeviceId);
@@ -14792,7 +14804,7 @@ async function playNextSong(roomId, deviceId) {
           targetDeviceId,
           [`spotify:track:${nextSong.id}`],
           startMs,
-          { ...songSpotifyPlaybackContextOptions(nextSong), allowBindAtZero: false },
+          songSpotifyPlaybackOptions(nextSong, { allowBindAtZero: false }),
         );
       }
       try {
