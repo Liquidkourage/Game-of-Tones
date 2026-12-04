@@ -883,15 +883,9 @@ const PlayerView: React.FC = () => {
       setPlayerStats(session.stats);
       setPlayerAchievements(session.achievements);
       setPlayerRecentRounds(session.recentRounds);
-      setPlayerName(session.user.displayName);
-      try {
-        localStorage.setItem('player_name', session.user.displayName);
-      } catch {
-        /* ignore */
+      if (!playerBootstrap.name && session.user.displayName) {
+        setPlayerName(session.user.displayName);
       }
-      savePlayerSeat(roomId, clientId, session.user.displayName);
-      stripNameFromPlayerUrl();
-      setJoinReady(true);
     });
     return () => {
       cancelled = true;
@@ -1001,20 +995,6 @@ const PlayerView: React.FC = () => {
       const { user } = await updatePlayerDisplayName(trimmed);
       setPlayerAccount(user);
       setDisplayNameDraft(user.displayName);
-      finishGuestOrAccountJoin(
-        user.displayName,
-        user,
-        playerStats,
-        playerRecentRounds,
-        playerAchievements,
-      );
-      if (socket && socket.connected) {
-        try {
-          socket.emit('join-room', buildJoinPayload(user.displayName));
-        } catch {
-          /* ignore */
-        }
-      }
     } catch (e) {
       setDisplayNameError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -2895,13 +2875,13 @@ const PlayerView: React.FC = () => {
               }
             }
           }}
-          onAccountReady={(user, stats, recentRounds, achievements) => {
+          onAccountReady={(user, stats, recentRounds, achievements, roomName) => {
             if (user.avatar) {
               setPlayerAvatar(user.avatar);
               writeGuestAvatar(user.avatar);
             }
             finishGuestOrAccountJoin(
-              user.displayName,
+              roomName || user.displayName,
               user,
               stats,
               recentRounds,
@@ -3811,9 +3791,10 @@ const PlayerView: React.FC = () => {
                       <div className="player-v2-sheet-copy">
                         <div className="player-v2-sheet-label">Your account</div>
                         <div className="player-v2-sheet-note">{playerAccount.email}</div>
+                        <div className="player-v2-sheet-note">Your name is offered when you join. It does not change the name already in this room.</div>
                       </div>
                       <label className="player-v2-profile-name-field">
-                        <span className="player-v2-profile-name-label">Display name</span>
+                        <span className="player-v2-profile-name-label">Your name</span>
                         <div className="player-v2-profile-name-row">
                           <input
                             type="text"

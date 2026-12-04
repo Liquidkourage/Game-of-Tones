@@ -27,6 +27,7 @@ type Props = {
     stats: PlayerStats | null,
     recentRounds: PlayerRoundHistory[],
     achievements?: PlayerAchievement[],
+    roomName?: string,
   ) => void;
   initialMode?: Mode;
   theme?: PlayerUiTheme;
@@ -58,6 +59,7 @@ const PlayerAccountGate: React.FC<Props> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(() => initialError);
   const [accountsUrl, setAccountsUrl] = useState('');
+  const [sharedName, setSharedName] = useState('');
   const [resetNote, setResetNote] = useState('');
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const disclosureBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -104,6 +106,25 @@ const PlayerAccountGate: React.FC<Props> = ({
       cancel = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!accountsUrl) return;
+    let cancel = false;
+    void fetch(`${accountsUrl}/v1/me`, { credentials: 'include' })
+      .then((res) => res.json())
+      .then((body) => {
+        const name = body && body.user && typeof body.user.displayName === 'string'
+          ? body.user.displayName.trim()
+          : '';
+        if (cancel || !name) return;
+        setSharedName(name);
+        setGuestName((prev) => prev.trim() ? prev : name);
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, [accountsUrl]);
 
   const sendReset = async () => {
     if (!accountsUrl || !email.trim()) {
@@ -161,6 +182,7 @@ const PlayerAccountGate: React.FC<Props> = ({
               j.stats ?? null,
               j.recentRounds ?? [],
               Array.isArray(j.achievements) ? j.achievements : [],
+              guestName.trim() || updated.displayName,
             );
             return;
           } catch {
@@ -174,6 +196,7 @@ const PlayerAccountGate: React.FC<Props> = ({
           j.stats ?? null,
           j.recentRounds ?? [],
           Array.isArray(j.achievements) ? j.achievements : [],
+          guestName.trim() || user.displayName,
         );
       }
     } catch (e) {
@@ -285,6 +308,16 @@ const PlayerAccountGate: React.FC<Props> = ({
         {mode === 'guest' ? (
           <>
             <label style={{ display: 'block', marginBottom: 8, fontSize: '0.9rem' }}>Display name</label>
+            {sharedName && guestName.trim() && guestName.trim() !== sharedName ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ width: '100%', marginBottom: 8, minHeight: 44 }}
+                onClick={() => setGuestName(sharedName)}
+              >
+                Use this name
+              </button>
+            ) : null}
             <input
               type="text"
               placeholder="Your name"
