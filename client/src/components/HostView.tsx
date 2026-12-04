@@ -5173,6 +5173,16 @@ const HostView: React.FC = () => {
 
     newSocket.on('game-restarted', (data: any) => {
       console.log('Game restarted:', data);
+      // Server is waiting again. Leave this tab on "playing" and the only play control
+      // is Resume, which cannot start the round until a refresh reloads room state.
+      gameStateRef.current = 'waiting';
+      setGameState('waiting');
+      setHostAwaitingLiveSync(false);
+      setIsPausedByInterface(false);
+      setPlayedInOrder([]);
+      if (roomId) {
+        writeActiveHostRoom({ roomId, gameState: 'waiting', updatedAt: Date.now() });
+      }
       // Reset live-round host state. Keep night winners / board unless server says otherwise
       // (reset-game between rounds must not undo reveal-winners-board).
       setWinners([]);
