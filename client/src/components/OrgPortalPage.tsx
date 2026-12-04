@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { API_BASE } from '../config';
 import { browserGoogleLoginUrl, hostFetch } from '../utils/hostFetch';
+import HostSpotifyAppSetup from './HostSpotifyAppSetup';
 
 type OrgMember = { id: number; email: string | null; displayName: string | null; createdAt?: string };
 type OrgInvite = { email: string; created_at?: string };
@@ -492,6 +493,8 @@ const OrgPortalPage: React.FC = () => {
           {banner}
         </div>
       ) : null}
+
+      <HostSpotifyAppSetup onSaved={() => void refresh()} />
 
       {data?.billing?.gateEnforced && !data.billing.active ? (
         <div className="org-portal__notice org-portal__notice--warn" role="note">

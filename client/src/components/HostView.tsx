@@ -114,6 +114,7 @@ import { HostYoutubeMusicSection } from './HostYoutubeMusicSection';
 import { HostYoutubeMusicPlaylistLibrary, type YoutubeMixPlaylistRow } from './HostYoutubeMusicPlaylistLibrary';
 import { HostYoutubeIframePlayer, primeYoutubeHostPlaybackAudioUnlock } from './HostYoutubeIframePlayer';
 import { HostAppleMusicSection } from './HostAppleMusicSection';
+import HostSpotifyAppSetup from './HostSpotifyAppSetup';
 import { HostAppleMusicPlaylistLibrary, type AppleMixPlaylistRow } from './HostAppleMusicPlaylistLibrary';
 import { HostAppleMusicPlayer, type AppleHostPlayback, primeAppleMusicHostPlayback } from './HostAppleMusicPlayer';
 import RoundPlanner from './RoundPlanner';
@@ -13801,6 +13802,7 @@ const HostView: React.FC = () => {
                 <Music className="w-6 h-6" style={{ color: '#1ed760' }} aria-hidden />
                 Spotify Connection
               </h2>
+              <HostSpotifyAppSetup />
               <div className="spotify-connection-section">
                 {spotifyError && (
                   <div className="spotify-error">

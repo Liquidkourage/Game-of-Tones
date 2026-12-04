@@ -1184,7 +1184,7 @@ const AdminPage: React.FC = () => {
           <h2 className="admin-page__h2">Set up host</h2>
           <p className="admin-page__muted" style={{ marginBottom: '1rem' }}>
             One shot: allowlist their email, create or attach an org as owner, grant credits, optional co-hosts / venue title.
-            They still need to Google-sign-in and connect Spotify themselves.
+            Leave the Spotify client id and secret blank. After they sign in, they paste their own Spotify app, then connect.
           </p>
           <form className="admin-page__form" onSubmit={(ev) => void setupHost(ev)}>
             <label className="admin-page__label">

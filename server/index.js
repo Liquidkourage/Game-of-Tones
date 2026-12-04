@@ -15875,6 +15875,7 @@ app.post('/api/admin/setup-host', async (req, res) => {
 
     const remainingHostSteps = [
       existingUser ? null : 'Sign in with Google as Host (creates their account)',
+      'Paste their own Spotify app Client ID and secret (Account or Connection)',
       'Connect Spotify Premium in TEMPO',
       'Create a room and run a show',
     ].filter(Boolean);
@@ -16349,6 +16350,80 @@ app.post('/api/rooms/:roomId/tips/checkout', async (req, res) => {
         : 500;
     if (status === 500) console.error('POST /api/rooms/:roomId/tips/checkout:', e);
     return res.status(status).json({ error: code, message: e?.message || 'Failed' });
+  }
+});
+
+/**
+ * Host self-serve Spotify Developer app. Each host brings their own app so they
+ * are not one of the five users on the platform app.
+ */
+app.get('/api/org/spotify-app', async (req, res) => {
+  try {
+    const uid = await requireApprovedHostUid(req, res);
+    if (!uid) return;
+    let role = null;
+    let organizationId = null;
+    let clientId = '';
+    if (db) {
+      const ctx = await organizationsStore.getUserOrganizationContext(db, uid);
+      role = ctx.role || null;
+      organizationId = ctx.organization?.id ?? null;
+      clientId = String(ctx.organization?.spotify_client_id || '').trim();
+    }
+    return res.json({
+      ok: true,
+      role,
+      organizationId,
+      hasOwnApp: !!clientId,
+      clientIdPrefix: clientId ? clientId.slice(0, 8) : null,
+      canEdit: !organizationId || role === 'owner',
+      dashboardUrl: 'https://developer.spotify.com/dashboard',
+      redirectUris: collectSpotifySpaRedirectUrisForAdmin(),
+    });
+  } catch (e) {
+    console.error('GET /api/org/spotify-app:', e);
+    res.status(500).json({ error: 'failed', message: e?.message || 'Failed' });
+  }
+});
+
+app.put('/api/org/spotify-app', async (req, res) => {
+  try {
+    const uid = await requireApprovedHostUid(req, res);
+    if (!uid) return;
+    if (!db) return res.status(503).json({ error: 'database_required', message: 'DATABASE_URL is required.' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    let ctx = await organizationsStore.getUserOrganizationContext(db, uid);
+    if (!ctx.organization) {
+      const user = await usersStore.getUserById(db, uid);
+      const fromProfile = String(user?.display_name || user?.email || 'My shows').trim().slice(0, 80);
+      const orgName = fromProfile.length >= 2 ? fromProfile : 'My shows';
+      await organizationsStore.createSelfServeOrganization(db, { name: orgName, ownerUserId: uid });
+      ctx = await organizationsStore.getUserOrganizationContext(db, uid);
+    }
+    if (!ctx.organization || ctx.role !== 'owner') {
+      return res.status(403).json({
+        error: 'forbidden',
+        message: 'Only the organization owner can save the Spotify app.',
+      });
+    }
+    const result = await organizationsStore.updateOrganizationSpotifyCredentials(db, ctx.organization.id, {
+      spotifyClientId: body.clientId || body.spotifyClientId,
+      spotifyClientSecret: body.clientSecret || body.spotifyClientSecret,
+    });
+    for (const memberId of result.memberUserIds || []) {
+      await organizationsStore.primeTenantSpotifyCredentials(db, multiTenantSpotify, memberId);
+    }
+    const savedId = String(result.spotify_client_id || '').trim();
+    return res.json({
+      ok: true,
+      organizationId: result.id,
+      hasOwnApp: !!savedId,
+      clientIdPrefix: savedId ? savedId.slice(0, 8) : null,
+    });
+  } catch (e) {
+    console.error('PUT /api/org/spotify-app:', e);
+    const msg = e?.message || 'Failed';
+    res.status(400).json({ error: 'failed', message: msg });
   }
 });
 
