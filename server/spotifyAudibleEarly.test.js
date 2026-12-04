@@ -83,6 +83,30 @@ describe('playbackItemMatchesSongMeta', () => {
     );
   });
 
+  it('treats a longer version title as the same song by the same artists', () => {
+    assert.equal(
+      playbackItemMatchesSongMeta(
+        {
+          id: '7LcfRTgAVTs5pQGEQgUEzN',
+          name: 'Moves Like Jagger - Studio Recording From "The Voice" Performance',
+          artists: [{ name: 'Maroon 5' }, { name: 'Christina Aguilera' }],
+        },
+        { name: 'Moves Like Jagger', artist: 'Maroon 5, Christina Aguilera' },
+      ),
+      true,
+    );
+  });
+
+  it('does not treat a longer different title as the same song', () => {
+    assert.equal(
+      playbackItemMatchesSongMeta(
+        { id: 'other', name: 'Sail Away', artists: [{ name: 'AWOLNATION' }] },
+        { name: 'Sail', artist: 'AWOLNATION' },
+      ),
+      false,
+    );
+  });
+
   it('rejects the same title by a different artist', () => {
     assert.equal(
       playbackItemMatchesSongMeta(

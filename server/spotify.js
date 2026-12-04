@@ -65,6 +65,25 @@ function songLabelKey(value) {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+function cleanedSongTitle(value) {
+  return String(cleanSongTitle(typeof value === 'string' ? value : '') || '')
+    .trim()
+    .toLowerCase();
+}
+
+/** Same title, or the same title plus a version clause (" - Studio Recording...", " (Remastered)"). */
+function titlesAreSameRecording(wantRaw, gotRaw) {
+  const want = cleanedSongTitle(wantRaw);
+  const got = cleanedSongTitle(gotRaw);
+  if (want.length < 3 || got.length < 3) return false;
+  if (want === got) return true;
+  const versionTail = (base, full) => {
+    if (!full.startsWith(base)) return false;
+    return /^\s*[-–—(\[]/.test(full.slice(base.length));
+  };
+  return versionTail(want, got) || versionTail(got, want);
+}
+
 function playbackItemArtistLabel(item) {
   if (!item || typeof item !== 'object') return '';
   if (Array.isArray(item.artists) && item.artists.length > 0) {
@@ -77,15 +96,13 @@ function playbackItemArtistLabel(item) {
 }
 
 /**
- * Same song, different Spotify release (original vs remaster) when Connect omits linked_from.
- * Titles are compared after the display cleaner strips "Remastered 2002" and similar tags.
+ * Same song, different Spotify release, when Connect omits linked_from.
+ * Titles match after remaster cleanup, or when one title is the other plus a version clause.
  * Both title and artist must match, so a different song that just started is not accepted.
  */
 function playbackItemMatchesSongMeta(item, song) {
   if (!item || !song) return false;
-  const wantName = songLabelKey(song.name);
-  const gotName = songLabelKey(item.name);
-  if (!wantName || wantName.length < 3 || wantName !== gotName) return false;
+  if (!titlesAreSameRecording(song.name, item.name)) return false;
   const wantArtist = songLabelKey(cleanArtistName(song.artist || ''));
   const gotArtist = songLabelKey(cleanArtistName(playbackItemArtistLabel(item)));
   if (!wantArtist || !gotArtist) return false;
@@ -2011,6 +2028,12 @@ class SpotifyService {
             `✅ startPlayback ${label}#${attempt}: same-song catalog relink (item=${snap.itemId} want=${trackId || 'n/a'} "${snap.state?.item?.name || ''}") — success`,
           );
           return true;
+        }
+        if (attempt === maxAttempts && snap.playing && snap.itemId && !snap.matchesTrack) {
+          const playingArtist = playbackItemArtistLabel(snap.state?.item);
+          routineSpotifyLog(
+            `startPlayback ${label}: still a different id, playing "${snap.state?.item?.name || ''}" by ${playingArtist || 'unknown'} (called "${options.expectedSong?.name || ''}" by ${options.expectedSong?.artist || 'unknown'})`,
+          );
         }
       }
       return false;
