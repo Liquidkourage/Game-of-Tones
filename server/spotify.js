@@ -109,6 +109,28 @@ function playbackItemMatchesSongMeta(item, song) {
   return gotArtist === wantArtist || gotArtist.startsWith(wantArtist) || wantArtist.startsWith(gotArtist);
 }
 
+/**
+ * What a just-issued play confirmed.
+ * exact: Spotify is on the track id we asked for.
+ * same-song: a different id whose title and artist are the called song.
+ * started: Spotify started a track from this play command. A country swap
+ * whose title does not match still counts, so a live round does not stall.
+ * reject: nothing new started (silence, or the previous song still mid-clip).
+ */
+function classifyPlaybackConfirm({
+  playing,
+  itemId,
+  progressMs,
+  positionMs,
+  matchesTrack,
+  sameSong,
+}) {
+  if (!playing || !itemId) return 'reject';
+  if (matchesTrack) return 'exact';
+  if (!isFreshStartForRequestedPosition(progressMs, positionMs)) return 'reject';
+  return sameSong ? 'same-song' : 'started';
+}
+
 /** Progress that could have come from the play we just issued, including a relink that started at 0. */
 function isFreshStartForRequestedPosition(progressMs, positionMs) {
   const prog = Number(progressMs || 0);
@@ -1855,8 +1877,15 @@ class SpotifyService {
   // Connect, URI-only play often returns 2xx but leaves item=none and clears Now Playing.
   // Confirm with a short poll (Connect state lags). Never URI-fallback after context — that
   // wipes a session that already started audio (~0.5s then empty Now Playing).
+  takePlaybackCountrySwap() {
+    const note = this._playbackCountrySwap || null;
+    this._playbackCountrySwap = null;
+    return note;
+  }
+
   async startPlayback(deviceId, uris, position = 0, options = {}) {
     await this._ensureCanCallWebApi('startPlayback');
+    this._playbackCountrySwap = null;
     const positionMs = Math.max(0, Math.floor(Number(position) || 0));
     const trackUris = Array.isArray(uris) ? uris : [uris];
     const trackId =
@@ -2002,14 +2031,18 @@ class SpotifyService {
           );
           return true;
         }
-        // Same song, other Spotify release (remaster), including a start at 0ms.
-        // Early-only progress matching cannot see this: every fresh start sits near 0.
-        if (
-          snap.playing &&
-          snap.itemId &&
-          playbackItemMatchesSongMeta(snap.state?.item, options.expectedSong) &&
-          isFreshStartForRequestedPosition(snap.progressMs, positionMs)
-        ) {
+        // A track that just started is this play command's result, including a country
+        // swap whose title does not match. A song already mid-clip is still rejected.
+        const sameSong = playbackItemMatchesSongMeta(snap.state?.item, options.expectedSong);
+        const confirmKind = classifyPlaybackConfirm({
+          playing: snap.playing,
+          itemId: snap.itemId,
+          progressMs: snap.progressMs,
+          positionMs,
+          matchesTrack: false,
+          sameSong,
+        });
+        if (confirmKind === 'same-song' || confirmKind === 'started') {
           if (
             positionMs > 0 &&
             snap.progressMs < 2500 &&
@@ -2018,14 +2051,26 @@ class SpotifyService {
             try {
               await this.seekToPosition(positionMs, deviceId);
               routineSpotifyLog(
-                `🎯 startPlayback ${label}#${attempt}: same-song relink seek to Early ${positionMs}ms`,
+                `🎯 startPlayback ${label}#${attempt}: relink seek to Early ${positionMs}ms`,
               );
             } catch (_) {
-              /* keep the relinked recording from the start rather than wipe it */
+              /* keep the recording Spotify started rather than wipe it */
             }
           }
+          const playingName = snap.state?.item?.name || '';
+          const playingArtist = playbackItemArtistLabel(snap.state?.item);
+          this._playbackCountrySwap = {
+            itemId: snap.itemId,
+            name: playingName,
+            artist: playingArtist,
+            calledName: options.expectedSong?.name || '',
+            calledArtist: options.expectedSong?.artist || '',
+            sameSong: confirmKind === 'same-song',
+          };
           routineSpotifyLog(
-            `✅ startPlayback ${label}#${attempt}: same-song catalog relink (item=${snap.itemId} want=${trackId || 'n/a'} "${snap.state?.item?.name || ''}") — success`,
+            confirmKind === 'same-song'
+              ? `✅ startPlayback ${label}#${attempt}: same-song catalog relink (item=${snap.itemId} want=${trackId || 'n/a'} "${playingName}") — success`
+              : `✅ startPlayback ${label}#${attempt}: track started after play (item=${snap.itemId} want=${trackId || 'n/a'} "${playingName}" by ${playingArtist || 'unknown'}) — continuing`,
           );
           return true;
         }
@@ -2986,6 +3031,7 @@ Object.assign(SpotifyService, {
   NON_ESSENTIAL_WEB_API_CALLERS,
   playbackItemMatchesTrackId,
   playbackItemMatchesSongMeta,
+  classifyPlaybackConfirm,
   isAudibleNearEarlyStart,
   isProgressAlignedWithEarlyStart,
   isFreshStartForRequestedPosition,

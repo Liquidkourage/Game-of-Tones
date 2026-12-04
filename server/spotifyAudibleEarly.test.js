@@ -6,6 +6,7 @@ const {
   isAudibleNearEarlyStart,
   isProgressAlignedWithEarlyStart,
   isFreshStartForRequestedPosition,
+  classifyPlaybackConfirm,
   playbackItemMatchesTrackId,
   playbackItemMatchesSongMeta,
 } = SpotifyService;
@@ -120,5 +121,49 @@ describe('playbackItemMatchesSongMeta', () => {
   it('accepts a from-the-top start and rejects audio already minutes in', () => {
     assert.equal(isFreshStartForRequestedPosition(541, 0), true);
     assert.equal(isFreshStartForRequestedPosition(180000, 0), false);
+  });
+});
+
+describe('classifyPlaybackConfirm', () => {
+  it('continues when Spotify starts a different title from the play command', () => {
+    assert.equal(
+      classifyPlaybackConfirm({
+        playing: true,
+        itemId: 'otherRecording',
+        progressMs: 541,
+        positionMs: 0,
+        matchesTrack: false,
+        sameSong: false,
+      }),
+      'started',
+    );
+  });
+
+  it('holds when the previous song is still mid-clip', () => {
+    assert.equal(
+      classifyPlaybackConfirm({
+        playing: true,
+        itemId: 'previousSong',
+        progressMs: 180000,
+        positionMs: 0,
+        matchesTrack: false,
+        sameSong: false,
+      }),
+      'reject',
+    );
+  });
+
+  it('holds when nothing is playing', () => {
+    assert.equal(
+      classifyPlaybackConfirm({
+        playing: false,
+        itemId: null,
+        progressMs: 0,
+        positionMs: 0,
+        matchesTrack: false,
+        sameSong: false,
+      }),
+      'reject',
+    );
   });
 });

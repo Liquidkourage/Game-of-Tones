@@ -1452,6 +1452,7 @@ async function replayCurrentSnippet(roomId, deviceId) {
       await sp.startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, songSpotifyPlaybackOptions(song, {
         allowBindAtZero: false,
       }));
+      consumeSpotifyCountrySwap(roomId, room, sp);
       routineServerLog(`✅ Bump startPlayback completed in ${Date.now() - t0}ms`);
     } else {
       return { ok: false, error: 'no_spotify', songIndex: idx };
@@ -1994,9 +1995,11 @@ async function playSongAtIndex(roomId, deviceId, songIndex, options = {}) {
       }
       room.currentSongIndex = songIndex;
       room.currentSongStartMs = startMs;
-      await spotifyFor(roomId).startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, songSpotifyPlaybackOptions(song, {
+      const spStarted = spotifyFor(roomId);
+      await spStarted.startPlayback(targetDeviceId, [`spotify:track:${song.id}`], startMs, songSpotifyPlaybackOptions(song, {
         allowBindAtZero: false,
       }));
+      consumeSpotifyCountrySwap(roomId, room, spStarted);
       try {
         await spotifyFor(roomId).setRepeatState('track', targetDeviceId);
       } catch (repeatErr) {
@@ -5239,11 +5242,33 @@ async function resolveRoomSpotifyPlaybackDeviceId(roomId, room, explicitDeviceId
   return spotifyDevices.resolveRoomPlaybackDeviceId(room, target, spotifyFor(roomId), state);
 }
 
-/** True when Connect is on the called clip, including a market relink at the same offset. */
+/** Remember the recording Spotify actually started, and tell the host when the title differs. */
+function consumeSpotifyCountrySwap(roomId, room, sp) {
+  if (!room || !sp || typeof sp.takePlaybackCountrySwap !== 'function') return;
+  const note = sp.takePlaybackCountrySwap();
+  room.spotifyPlayingTrackId = note && note.itemId ? note.itemId : null;
+  if (!note || !note.itemId) return;
+  if (note.sameSong) return;
+  const heard = [note.name, note.artist].filter(Boolean).join(' — ');
+  const called = note.calledName || 'this song';
+  const message = heard
+    ? `Spotify is playing "${heard}" instead of the playlist copy of ${called}. The round is continuing.`
+    : `Spotify is playing a different recording of ${called}. The round is continuing.`;
+  routineServerLog(`🎧 ${message}`);
+  io.to(roomId).emit('playback-warning', { message });
+}
+
+/** True when Connect is on the called clip, including the recording Spotify actually started. */
 function connectMatchesCalledClip(state, room) {
   const songId = room?.currentSong?.id;
   if (!songId || !state) return false;
   if (SpotifyService.playbackItemMatchesTrackId(state.item, songId)) return true;
+  if (
+    room.spotifyPlayingTrackId &&
+    SpotifyService.playbackItemMatchesTrackId(state.item, room.spotifyPlayingTrackId)
+  ) {
+    return true;
+  }
   if (SpotifyService.playbackItemMatchesSongMeta(state.item, room.currentSong)) return true;
   if (!state.is_playing) return false;
   const prog = Number(state.progress_ms || 0);
@@ -5483,6 +5508,7 @@ function startSimpleContextMonitor(roomId, deviceId) {
         expectedTrackId &&
         currentTrackId &&
         currentTrackId !== expectedTrackId &&
+        currentTrackId !== room.spotifyPlayingTrackId &&
         !SpotifyService.playbackItemMatchesSongMeta(state?.item, room.currentSong) &&
         room.temporaryPlaylistId &&
         typeof room.currentSongIndex === 'number'
@@ -5559,12 +5585,14 @@ function startSimpleContextMonitor(roomId, deviceId) {
           await pauseLockedSpeakerBestEffort(roomId, restoreDevice);
           if (!roomStillPlaying(roomId)) return;
           const startMs = room.currentSongStartMs || 0;
-          await spotifyFor(roomId).startPlayback(
+          const spRestore = spotifyFor(roomId);
+          await spRestore.startPlayback(
             restoreDevice,
             [`spotify:track:${expectedTrackId}`],
             startMs,
             songSpotifyPlaybackOptions(room.currentSong, { allowBindAtZero: false }),
           );
+          consumeSpotifyCountrySwap(roomId, room, spRestore);
           try {
             await spotifyFor(roomId).setRepeatState('track', restoreDevice);
           } catch (_) {
@@ -5884,6 +5912,7 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
         room.currentSongStartMs,
         songSpotifyPlaybackOptions(nextSong, { allowBindAtZero: false }),
       );
+      consumeSpotifyCountrySwap(roomId, room, spPlay);
     }
 
     try {
@@ -14591,12 +14620,14 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
         `🎯 Starting first song at ${startMs}ms (${Math.floor(startMs / 1000)}s) mode=${room.randomStarts}`,
       );
 
-      await spotifyFor(roomId).startPlayback(
+      const spFirst = spotifyFor(roomId);
+      await spFirst.startPlayback(
         targetDeviceId,
         [`spotify:track:${firstSong.id}`],
         startMs,
         songSpotifyPlaybackOptions(firstSong, { allowBindAtZero: false }),
       );
+      consumeSpotifyCountrySwap(roomId, room, spFirst);
       try {
         await spotifyFor(roomId).setShuffleState(false, targetDeviceId);
       } catch (_) {}
@@ -14800,12 +14831,14 @@ async function playNextSong(roomId, deviceId) {
           startMs,
         );
       } else {
-        await spotifyFor(roomId).startPlayback(
+        const spNext = spotifyFor(roomId);
+        await spNext.startPlayback(
           targetDeviceId,
           [`spotify:track:${nextSong.id}`],
           startMs,
           songSpotifyPlaybackOptions(nextSong, { allowBindAtZero: false }),
         );
+        consumeSpotifyCountrySwap(roomId, room, spNext);
       }
       try {
         await spotifyFor(roomId).setRepeatState('track', targetDeviceId);
