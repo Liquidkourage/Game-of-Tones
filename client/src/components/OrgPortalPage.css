@@ -349,6 +349,15 @@
   line-height: 1.45;
 }
 
+.host-spotify-app__steps ul {
+  margin: 6px 0 0;
+  padding-left: 1.1rem;
+}
+
+.host-spotify-app__steps li + li {
+  margin-top: 4px;
+}
+
 .host-spotify-app__steps a {
   color: #7dffc8;
   display: inline-flex;

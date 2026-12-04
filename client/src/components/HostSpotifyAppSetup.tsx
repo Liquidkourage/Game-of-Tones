@@ -58,6 +58,12 @@ const HostSpotifyAppSetup: React.FC<Props> = ({ onSaved }) => {
   }, [load]);
 
   const redirectUri = status?.redirectUris[0]?.redirectUri || '';
+  let website = '';
+  try {
+    website = redirectUri ? new URL(redirectUri).origin : '';
+  } catch {
+    website = '';
+  }
 
   const copyRedirect = async () => {
     if (!redirectUri) return;
@@ -165,21 +171,60 @@ const HostSpotifyAppSetup: React.FC<Props> = ({ onSaved }) => {
             Spotify developer dashboard
             <ExternalLink aria-hidden />
           </a>{' '}
-          while logged into the Premium account you will play from. Create an app.
+          while logged into the Premium account you will play from. Choose <strong>Create app</strong> and fill in:
+          <ul>
+            <li>
+              <strong>App name</strong> — TEMPO
+            </li>
+            <li>
+              <strong>App description</strong> — Music bingo for my shows
+            </li>
+            <li>
+              Check <strong>Developer Terms of Service</strong>, then <strong>Create</strong>
+            </li>
+          </ul>
         </li>
         <li>
-          In the app settings, add this redirect address. Then open Users and access and add that same Spotify account.
-          {redirectUri ? (
-            <div className="host-spotify-app__uri-row">
-              <code className="host-spotify-app__uri">{redirectUri}</code>
-              <button type="button" className="btn-secondary host-spotify-app__copy" onClick={() => void copyRedirect()}>
-                {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-                {copied ? 'Copied' : 'Copy'}
-              </button>
-            </div>
-          ) : null}
+          Open <strong>Settings</strong> (Edit settings). Fill in only these, then <strong>Save</strong>:
+          <ul>
+            <li>
+              <strong>Website</strong> — {website || 'the address of this site'}
+            </li>
+            <li>
+              <strong>Redirect URIs</strong> — paste this exactly, then Add
+              {redirectUri ? (
+                <div className="host-spotify-app__uri-row">
+                  <code className="host-spotify-app__uri">{redirectUri}</code>
+                  <button type="button" className="btn-secondary host-spotify-app__copy" onClick={() => void copyRedirect()}>
+                    {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
+              ) : null}
+            </li>
+            <li>
+              Leave <strong>Android package</strong> and <strong>Bundle ID</strong> empty
+            </li>
+          </ul>
         </li>
-        <li>Paste the Client ID and Client Secret from that app.</li>
+        <li>
+          Still in Settings, open <strong>Users Management</strong> (some dashboards say Users and access). Choose{' '}
+          <strong>Add new user</strong> and enter:
+          <ul>
+            <li>
+              <strong>Name</strong> — your name
+            </li>
+            <li>
+              <strong>Spotify email address</strong> — the email on the Premium account you will press Connect with
+            </li>
+          </ul>
+          Add yourself even though you created the app. Add each other person who will connect on this same app. Spotify
+          allows five.
+        </li>
+        <li>
+          Back on the app page, copy <strong>Client ID</strong> and <strong>Client secret</strong> (View client secret)
+          into the boxes below.
+        </li>
       </ol>
       <form className="host-spotify-app__form" onSubmit={(e) => void save(e)}>
         <label className="host-spotify-app__label">
