@@ -177,7 +177,8 @@ const HostSpotifyAppSetup: React.FC<Props> = ({ onSaved }) => {
               <strong>App name</strong> — TEMPO
             </li>
             <li>
-              <strong>App description</strong> — Music bingo for my shows
+              <strong>App description</strong> — Pulls user's playlists and creates a shuffled playlist
+              combining random tracks from each selected playlist.
             </li>
             <li>
               Check <strong>Developer Terms of Service</strong>, then <strong>Create</strong>
