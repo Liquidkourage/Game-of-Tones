@@ -108,6 +108,16 @@ describe('playbackItemMatchesSongMeta', () => {
     );
   });
 
+  it('treats punctuation differences like Y.M.C.A. and Ymca as the same song', () => {
+    assert.equal(
+      playbackItemMatchesSongMeta(
+        { id: 'ymca-dots', name: 'Y.M.C.A.', artists: [{ name: 'Village People' }] },
+        { name: 'Ymca', artist: 'Village People' },
+      ),
+      true,
+    );
+  });
+
   it('rejects the same title by a different artist', () => {
     assert.equal(
       playbackItemMatchesSongMeta(

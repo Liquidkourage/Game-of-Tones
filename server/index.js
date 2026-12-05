@@ -5255,7 +5255,7 @@ function consumeSpotifyCountrySwap(roomId, room, sp) {
     ? `Spotify is playing "${heard}" instead of the playlist copy of ${called}. The round is continuing.`
     : `Spotify is playing a different recording of ${called}. The round is continuing.`;
   routineServerLog(`🎧 ${message}`);
-  io.to(roomId).emit('playback-warning', { message });
+  io.to(roomId).emit('playback-warning', { type: 'recording_swap', message });
 }
 
 /** True when Connect is on the called clip, including the recording Spotify actually started. */

@@ -5951,6 +5951,7 @@ const HostView: React.FC = () => {
         'advance_exhausted',
         'advance_exhausted_autoskip',
         'audio_unconfirmed',
+        'recording_swap',
       ]);
       if (softToastTypes.has(type)) {
         pushHostDomToast(msg, 'warn', 5500);

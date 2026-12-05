@@ -77,6 +77,10 @@ function titlesAreSameRecording(wantRaw, gotRaw) {
   const got = cleanedSongTitle(gotRaw);
   if (want.length < 3 || got.length < 3) return false;
   if (want === got) return true;
+  // "Y.M.C.A." and "Ymca" are the same title once punctuation is ignored.
+  const wantKey = songLabelKey(wantRaw);
+  const gotKey = songLabelKey(gotRaw);
+  if (wantKey.length >= 3 && wantKey === gotKey) return true;
   const versionTail = (base, full) => {
     if (!full.startsWith(base)) return false;
     return /^\s*[-–—(\[]/.test(full.slice(base.length));
