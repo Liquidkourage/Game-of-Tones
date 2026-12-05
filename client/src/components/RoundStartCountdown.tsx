@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import './RoundStartCountdown.css';
 
@@ -16,11 +16,19 @@ export function roundStartCountdownEndsAtFromPayload(raw: unknown): number | nul
  */
 const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) => {
   const [now, setNow] = useState(() => Date.now());
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     if (endsAt == null || endsAt <= Date.now()) return;
     const timer = window.setInterval(() => setNow(Date.now()), 100);
     return () => window.clearInterval(timer);
+  }, [endsAt]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || endsAt == null || endsAt <= Date.now()) return;
+    const play = video.play();
+    if (play) play.catch(() => {});
   }, [endsAt]);
 
   if (endsAt == null || endsAt <= now) return null;
@@ -36,6 +44,7 @@ const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) =>
       <div className="round-start-countdown__card">
         <h2 className="round-start-countdown__headline">DJ Louie says get ready!</h2>
         <video
+          ref={videoRef}
           className="round-start-countdown__art"
           src={`${process.env.PUBLIC_URL || ''}/round-start-dj-dog.mp4?v=5`}
           autoPlay
