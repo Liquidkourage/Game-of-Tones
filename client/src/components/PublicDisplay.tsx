@@ -29,6 +29,9 @@ import { playlistDisplayParts } from '../utils/roundPrintLabels';
 import { pdGlass } from '../publicDisplayGlassTheme';
 import './PublicDisplayGlassTheme.css';
 import PublicDisplayCanonShell from './PublicDisplayCanonShell';
+import RoundStartCountdown, {
+  roundStartCountdownEndsAtFromPayload,
+} from './RoundStartCountdown';
 import {
   PUBLIC_DISPLAY_DESIGN_HEIGHT,
   PUBLIC_DISPLAY_DESIGN_WIDTH,
@@ -1884,6 +1887,7 @@ const PublicDisplay: React.FC = () => {
     }>
   >([]);
   const [roomPhase, setRoomPhase] = useState<string>('waiting');
+  const [roundStartCountdownEndsAt, setRoundStartCountdownEndsAt] = useState<number | null>(null);
   // Winner card stays until the host advances (reveal-winners-board) or keep-playing timeout.
   const [sponsorScreen, setSponsorScreen] = useState<{
     mediaUrl: string;
@@ -2321,6 +2325,13 @@ const PublicDisplay: React.FC = () => {
 
     // State sync handler
     newSocket.on('room-state', (payload: any) => {
+      if (payload && Object.prototype.hasOwnProperty.call(payload, 'roundStartCountdownEndsAt')) {
+        const nextEndsAt = roundStartCountdownEndsAtFromPayload(payload.roundStartCountdownEndsAt);
+        setRoundStartCountdownEndsAt((prev) => {
+          if (nextEndsAt == null && prev != null && prev > Date.now()) return prev;
+          return prev === nextEndsAt ? prev : nextEndsAt;
+        });
+      }
       console.log('🖥️ PublicDisplay: Received room state sync:', payload);
       try {
           if (payload) {
@@ -3175,6 +3186,9 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('game-started', (data: any) => {
+      if (data && Object.prototype.hasOwnProperty.call(data, 'roundStartCountdownEndsAt')) {
+        setRoundStartCountdownEndsAt(roundStartCountdownEndsAtFromPayload(data.roundStartCountdownEndsAt));
+      }
       setWinnerCardModal(null);
       setIsVerificationPending(false);
       setShowNightBoard(false);
@@ -3506,6 +3520,7 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('game-ended', () => {
+      setRoundStartCountdownEndsAt(null);
       setWinnerCardModal(null);
       setShowNightBoard(false);
       setShowWinnerBanner(false);
@@ -3529,6 +3544,7 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('game-restarted', (data: any) => {
+      setRoundStartCountdownEndsAt(null);
       console.log('Game restarted:', data);
       setWinnerCardModal(null);
       // Night winners are session state. Only apply when the server sends them
@@ -3645,6 +3661,7 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('game-reset', () => {
+      setRoundStartCountdownEndsAt(null);
       setWinnerCardModal(null);
       setGameState({
         isPlaying: false,
@@ -5776,6 +5793,7 @@ const PublicDisplay: React.FC = () => {
 
   return (
     <PublicDisplayCanonShell>
+    <RoundStartCountdown endsAt={roundStartCountdownEndsAt} />
     <div
       ref={bindDisplayNode}
       className={`public-display public-display--glass${venueBranding ? ' public-display--venue' : ''}`}

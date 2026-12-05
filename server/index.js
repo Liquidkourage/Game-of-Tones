@@ -47,6 +47,12 @@ const {
 } = require('./game/liveRoomSnapshot');
 const participantIdentity = require('./game/participantIdentity');
 const { roomStateSafeForPlayers } = require('./game/roomStateForPlayers');
+const {
+  beginRoundStartCountdown,
+  roundStartCountdownEndsAtForClient,
+  cancelRoundStartCountdown,
+  roundStartCountdownStillActive,
+} = require('./game/roundStartCountdown');
 const { createSocketGate, createTokenBucket } = require('./game/socketGate');
 const { properShuffle } = require('./game/shuffle');
 const playbackTimers = require('./playback/timers');
@@ -5032,6 +5038,7 @@ function syncRoomStateAfterSongStart(roomId, room) {
     currentSongIndex: room.currentSongIndex || 0,
     totalSongs: room.playlistSongs?.length || 0,
     syncTimestamp: Date.now(),
+    roundStartCountdownEndsAt: roundStartCountdownEndsAtForClient(room),
     ...publicDisplayRoomStateExtras(room),
   };
   // Host + projector only — do not ping player phones on every song change (timing + call-list leak).
@@ -5691,6 +5698,21 @@ async function endGamePlaylistComplete(roomId, deviceId) {
 function spotifyHoldRetryDelayMs(attempt) {
   const n = Math.max(1, Number(attempt) || 1);
   return Math.min(12000, 2000 + n * 1500);
+}
+
+/** Hold the first song until the venue countdown finishes. A restart bumps the token and skips play. */
+async function waitForRoundStartCountdown(roomId, token) {
+  const room = rooms.get(roomId);
+  if (!roundStartCountdownStillActive(room, token)) return false;
+  const endsAt = Number(room.roundStartCountdownEndsAt) || 0;
+  const waitMs = endsAt - Date.now();
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+  const after = rooms.get(roomId);
+  if (!roundStartCountdownStillActive(after, token)) return false;
+  after.roundStartCountdownEndsAt = null;
+  return true;
 }
 
 /** Send the Tempo volume to Spotify. Round start forces it so a mute does not carry over. */
@@ -9551,6 +9573,7 @@ io.on('connection', (socket) => {
     
     // Reset live progress; keep mixFinalized, pool, and player cards
     room.gameState = 'waiting';
+    cancelRoundStartCountdown(room);
     callState.resetCalls(room);
     room.currentSongIndex = 0;
     room.currentSongStartMs = 0;
@@ -9855,6 +9878,7 @@ io.on('connection', (socket) => {
         totalSongs: room.playlistSongs?.length || 0,
         // Sync timestamp for client reference
         syncTimestamp: Date.now(),
+        roundStartCountdownEndsAt: roundStartCountdownEndsAtForClient(room),
         hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
         simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
       };
@@ -10610,10 +10634,12 @@ io.on('connection', (socket) => {
           })()),
         }));
 
+        const roundStartCountdownEndsAt = beginRoundStartCountdown(room);
         io.to(roomId).emit('game-started', {
           roomId,
           snippetLength,
           deviceId,
+          roundStartCountdownEndsAt,
           ...patternMetaForClient(room),
           // playbackOrder omitted from room broadcast — host gets it via finalized-order
           currentRoundName: room.currentRoundName || null,
@@ -10705,11 +10731,13 @@ io.on('connection', (socket) => {
             newRoom.selectedDeviceId = deviceId;
             
             // Emit immediately so UI updates even if playback has issues
+            const roundStartCountdownEndsAt = beginRoundStartCountdown(newRoom);
       io.to(roomId).emit('game-started', {
               roomId,
         snippetLength,
               deviceId,
-              pattern: room.pattern
+              pattern: room.pattern,
+              roundStartCountdownEndsAt,
             });
 
             if (!newRoom.mixFinalized || !newRoom.bingoCards || newRoom.bingoCards.size === 0) {
@@ -14584,6 +14612,12 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
         return;
       }
       room.selectedDeviceId = targetDeviceId;
+    }
+
+    const countdownToken = room.roundStartCountdownToken;
+    if (!(await waitForRoundStartCountdown(roomId, countdownToken))) {
+      routineServerLog('⏱️ First song skipped — the start countdown was cancelled');
+      return;
     }
 
     if (songUsesHostBrowserPlayback(firstSong) || simulatePlayback) {

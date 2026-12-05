@@ -19,6 +19,9 @@ import { readGuestAvatar, writeGuestAvatar } from '../utils/playerAvatars';
 import PlayerAccountGate from './PlayerAccountGate';
 import PlayerAvatarPicker from './PlayerAvatarPicker';
 import PlayerPatternHint from './PlayerPatternHint';
+import RoundStartCountdown, {
+  roundStartCountdownEndsAtFromPayload,
+} from './RoundStartCountdown';
 import { TitleHoverPopLayer, useTitlePop } from './TitleHoverPop';
 import PrizeLadderStrip from './PrizeLadderStrip';
 import {
@@ -498,6 +501,7 @@ const PlayerView: React.FC = () => {
   const holdStartRef = useRef<number | null>(null);
   const holdRafRef = useRef<number | null>(null);
   const [bingoStatus, setBingoStatus] = useState<'idle' | 'checking' | 'success' | 'failed'>('idle');
+  const [roundStartCountdownEndsAt, setRoundStartCountdownEndsAt] = useState<number | null>(null);
   const [bingoMessage, setBingoMessage] = useState<string>('');
   const [hasValidBingo, setHasValidBingo] = useState<boolean>(false);
   const [connectionToast, setConnectionToast] = useState<string>('');
@@ -1253,6 +1257,9 @@ const PlayerView: React.FC = () => {
     });
 
     newSocket.on('game-started', (data: any) => {
+      if (data && Object.prototype.hasOwnProperty.call(data, 'roundStartCountdownEndsAt')) {
+        setRoundStartCountdownEndsAt(roundStartCountdownEndsAtFromPayload(data.roundStartCountdownEndsAt));
+      }
       // Keep / seed column category labels during play. Server emits fiveby15-pool /
       // oneby75-pool before game-started; clearing here left only T/O/N/E/S letters.
       // Prefer currentRoundPlaylistNames (same seed PublicDisplay uses) when present.
@@ -1280,6 +1287,13 @@ const PlayerView: React.FC = () => {
     });
 
     newSocket.on('room-state', (payload: any) => {
+      if (payload && Object.prototype.hasOwnProperty.call(payload, 'roundStartCountdownEndsAt')) {
+        const nextEndsAt = roundStartCountdownEndsAtFromPayload(payload.roundStartCountdownEndsAt);
+        setRoundStartCountdownEndsAt((prev) => {
+          if (nextEndsAt == null && prev != null && prev > Date.now()) return prev;
+          return prev === nextEndsAt ? prev : nextEndsAt;
+        });
+      }
       if (payload?.maxPlayerBingoCards != null) {
         const n = Math.round(Number(payload.maxPlayerBingoCards));
         if (Number.isFinite(n)) setMaxPlayerCards(Math.min(3, Math.max(1, n)));
@@ -1560,6 +1574,7 @@ const PlayerView: React.FC = () => {
     });
 
     newSocket.on('game-ended', () => {
+      setRoundStartCountdownEndsAt(null);
       setGameState(prev => ({ ...prev, isPlaying: false }));
     });
 
@@ -1570,6 +1585,7 @@ const PlayerView: React.FC = () => {
     });
 
     newSocket.on('game-restarted', (data: any) => {
+      setRoundStartCountdownEndsAt(null);
       // Reset player state
       setGameState(prev => ({
         ...prev,
@@ -1626,6 +1642,7 @@ const PlayerView: React.FC = () => {
     });
 
     newSocket.on('game-reset', () => {
+      setRoundStartCountdownEndsAt(null);
       setGameState({ isPlaying: false, playerCount: 0, hasBingo: false, pattern: 'line', linesRequired: 1 });
       setBingoCards([]);
       setActiveCardIndex(0);
@@ -2839,6 +2856,7 @@ const PlayerView: React.FC = () => {
 
   return (
     <>
+    <RoundStartCountdown endsAt={roundStartCountdownEndsAt} />
     <div
       className={`player-container player-container--v2 ${bingoCard ? 'has-card' : ''}${venueBranding ? ' player-container--venue' : ''}${compactCardCells ? ' player-container--compact-cells' : ''}${!showArtists ? ' player-container--hide-artists' : ''}${cardTheme === 'light' ? ' player-container--light' : ''}`}
       style={{
