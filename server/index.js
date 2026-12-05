@@ -5693,14 +5693,15 @@ function spotifyHoldRetryDelayMs(attempt) {
   return Math.min(12000, 2000 + n * 1500);
 }
 
-/** Send room volume to Spotify only when it has not already been applied. */
-async function applyRoomVolumeIfNeeded(roomId, room, deviceId) {
+/** Send the Tempo volume to Spotify. Round start forces it so a mute does not carry over. */
+async function applyRoomVolumeIfNeeded(roomId, room, deviceId, { force = false } = {}) {
   if (!room || !deviceId) return;
-  const target = Number(room.volume ?? 100);
+  const target = Math.max(0, Math.min(100, Math.round(Number(room.volume ?? 100))));
   if (!Number.isFinite(target)) return;
-  if (room._spotifyVolumeApplied === target) return;
+  if (!force && room._spotifyVolumeApplied === target) return;
   await spotifyFor(roomId).setVolume(target, deviceId);
   room._spotifyVolumeApplied = target;
+  room._spotifyVolumeMuted = false;
   routineServerLog(`🔊 Applied room volume ${target}% on device ${deviceId}`);
 }
 
@@ -10156,6 +10157,13 @@ io.on('connection', (socket) => {
         }
         routineServerLog('✅ Starting game for room:', roomId);
       room.gameState = 'playing';
+      {
+        const tempoVolume = Number(data?.tempoVolume);
+        if (Number.isFinite(tempoVolume)) {
+          room.volume = Math.max(0, Math.min(100, Math.round(tempoVolume)));
+          room._spotifyVolumeApplied = null;
+        }
+      }
       room.snippetLength = snippetLength;
       room.playlists = playlists;
         // A 1-playlist round is 1×75. Last night's 5×15 columns must not stay
@@ -14645,7 +14653,7 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
       } catch {}
 
       try {
-        await applyRoomVolumeIfNeeded(roomId, room, targetDeviceId);
+        await applyRoomVolumeIfNeeded(roomId, room, targetDeviceId, { force: true });
       } catch (volumeError) {
         console.error('❌ Error setting initial volume:', volumeError);
       }
@@ -19431,13 +19439,20 @@ app.post('/api/spotify/volume', async (req, res) => {
     await spotifyForRequest(req).ensureValidToken();
     await spotifyForRequest(req).setVolume(volume, deviceId);
     
-    // Save volume to room state if roomId is provided
+    // Mute is for the current round only. The Tempo slider stays room.volume so the next round is not silent.
+    const ephemeral = req.body?.ephemeral === true;
     if (roomId) {
       const room = rooms.get(roomId);
       if (room) {
-        room.volume = volume;
-        room._spotifyVolumeApplied = volume;
-        routineServerLog(`💾 Saved volume ${volume}% to room ${roomId}`);
+        if (ephemeral) {
+          room._spotifyVolumeMuted = Number(volume) === 0;
+          routineServerLog(`🔇 Device volume ${volume}% (not saved as the round volume) in room ${roomId}`);
+        } else {
+          room.volume = volume;
+          room._spotifyVolumeApplied = volume;
+          room._spotifyVolumeMuted = false;
+          routineServerLog(`💾 Saved volume ${volume}% to room ${roomId}`);
+        }
       }
     }
     

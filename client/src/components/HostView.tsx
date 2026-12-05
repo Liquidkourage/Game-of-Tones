@@ -2571,6 +2571,12 @@ const HostView: React.FC = () => {
   const [isSeeking, setIsSeeking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [previousVolume, setPreviousVolume] = useState(100);
+  const tempoVolumeRef = useRef({ muted: false, volume: 100, previous: 100 });
+  tempoVolumeRef.current = {
+    muted: isMuted,
+    volume: playbackState.volume,
+    previous: previousVolume,
+  };
   const [songList, setSongList] = useState<Song[]>([]);
   const [finalizedOrder, setFinalizedOrder] = useState<Song[] | null>(null);
   const finalizedOrderRef = useRef<Song[] | null>(null);
@@ -7328,8 +7334,16 @@ const HostView: React.FC = () => {
         }
       }
 
+      const tempoSnap = tempoVolumeRef.current;
+      const roundVolume = tempoSnap.muted ? tempoSnap.previous : tempoSnap.volume;
+      if (tempoSnap.muted) {
+        tempoVolumeRef.current = { muted: false, volume: roundVolume, previous: roundVolume };
+        setIsMuted(false);
+        setPlaybackState((prev) => ({ ...prev, volume: roundVolume }));
+      }
       socket.emit('start-game', {
         roomId,
+        tempoVolume: roundVolume,
         playlists: playlistsForStart,
         snippetLength,
         deviceId: needsHostSpotifyForStart && selectedDevice ? selectedDevice.id : undefined,
@@ -10241,7 +10255,9 @@ const HostView: React.FC = () => {
     if (!selectedDevice?.id) return;
     
     try {
-      const currentVolume = playbackState.volume;
+      const snap = tempoVolumeRef.current;
+      if (snap.muted) return;
+      const currentVolume = snap.volume;
       console.log(`?? Syncing interface volume (${currentVolume}%) to Spotify`);
       
       const response = await hostFetch(`${API_BASE || ''}/api/spotify/volume`, {
@@ -10264,7 +10280,7 @@ const HostView: React.FC = () => {
     } catch (error) {
       console.error('Error syncing volume to Spotify:', error);
     }
-  }, [selectedDevice?.id, playbackState.volume, roomId]);
+  }, [selectedDevice?.id, roomId]);
 
   const transferToSelectedDevice = useCallback(async () => {
     if (!selectedDevice) {
@@ -10439,7 +10455,8 @@ const HostView: React.FC = () => {
           body: JSON.stringify({ 
             volume: 0,
             deviceId: selectedDevice?.id,
-            roomId: roomId
+            roomId: roomId,
+            ephemeral: true,
           })
         });
         
