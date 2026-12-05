@@ -26,10 +26,22 @@
   min-width: 0;
 }
 
+.round-start-countdown__headline {
+  margin: 0;
+  max-width: 100%;
+  text-align: center;
+  font-size: clamp(1.35rem, 5.2vw, 2.45rem);
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: #f4fff9;
+  text-wrap: balance;
+}
+
 .round-start-countdown__art {
   width: min(86vw, 460px);
   height: auto;
-  max-height: min(52dvh, 460px);
+  max-height: min(44dvh, 420px);
   object-fit: contain;
   pointer-events: none;
   user-select: none;
@@ -45,8 +57,11 @@
 }
 
 @media (max-height: 500px) {
+  .round-start-countdown__headline {
+    font-size: clamp(1.05rem, 3.6vw, 1.45rem);
+  }
   .round-start-countdown__art {
-    max-height: min(38dvh, 220px);
+    max-height: min(32dvh, 180px);
   }
   .round-start-countdown__count {
     font-size: clamp(3.25rem, 14vw, 5.5rem);

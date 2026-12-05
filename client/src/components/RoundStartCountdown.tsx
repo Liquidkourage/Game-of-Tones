@@ -31,9 +31,10 @@ const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) =>
       className="round-start-countdown"
       role="dialog"
       aria-modal="true"
-      aria-label={`Starting in ${seconds}`}
+      aria-label={`DJ Louie says get ready! Starting in ${seconds}`}
     >
       <div className="round-start-countdown__card">
+        <h2 className="round-start-countdown__headline">DJ Louie says get ready!</h2>
         <img
           className="round-start-countdown__art"
           src={`${process.env.PUBLIC_URL || ''}/round-start-dj-dog.gif?v=4`}
