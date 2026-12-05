@@ -36,7 +36,7 @@ const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) =>
       <div className="round-start-countdown__card">
         <img
           className="round-start-countdown__art"
-          src={`${process.env.PUBLIC_URL || ''}/round-start-dj-dog.jpg`}
+          src={`${process.env.PUBLIC_URL || ''}/round-start-dj-dog.jpg?v=2`}
           alt=""
         />
         <div className="round-start-countdown__count" aria-hidden="true">
