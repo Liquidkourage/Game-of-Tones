@@ -35,10 +35,16 @@ const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) =>
     >
       <div className="round-start-countdown__card">
         <h2 className="round-start-countdown__headline">DJ Louie says get ready!</h2>
-        <img
+        <video
           className="round-start-countdown__art"
-          src={`${process.env.PUBLIC_URL || ''}/round-start-dj-dog.gif?v=4`}
-          alt=""
+          src={`${process.env.PUBLIC_URL || ''}/round-start-dj-dog.mp4?v=5`}
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="auto"
+          disablePictureInPicture
+          aria-hidden="true"
         />
         <div className="round-start-countdown__count" aria-hidden="true">
           {seconds}

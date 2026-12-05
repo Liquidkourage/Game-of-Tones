@@ -39,12 +39,14 @@
 }
 
 .round-start-countdown__art {
+  display: block;
   width: min(86vw, 460px);
   height: auto;
   max-height: min(44dvh, 420px);
   object-fit: contain;
   pointer-events: none;
   user-select: none;
+  background: transparent;
 }
 
 .round-start-countdown__count {
