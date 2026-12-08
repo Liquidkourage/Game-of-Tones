@@ -1901,6 +1901,7 @@ const PublicDisplay: React.FC = () => {
       avatar?: string;
       prize?: string;
       roundName?: string;
+      stageId?: string;
     }>
   >([]);
   const [roomPhase, setRoomPhase] = useState<string>('waiting');
@@ -6338,11 +6339,12 @@ const PublicDisplay: React.FC = () => {
       ) : null}
 
       {showNightBoard && roundWinnersBoard.length > 0 && (() => {
-        const nightBoardRows = roundWinnersBoard.length;
+        const nightBoardList = [...roundWinnersBoard].reverse();
+        const nightBoardRows = nightBoardList.length;
         /** Scale type down only when the list is long so every row stays readable from the floor. */
         const nightBoardDense = nightBoardRows >= 8;
         const nightBoardComfortable = nightBoardRows <= 4;
-        const colTemplate = 'minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(0, 1.55fr)';
+        const colTemplate = 'minmax(0, 1.7fr) minmax(0, 1.35fr) minmax(0, 1.1fr)';
         const titleSize = nightBoardDense
           ? 'clamp(1.45rem, 3.4cqmin, 2.6rem)'
           : 'clamp(1.85rem, 4.4cqmin, 3.4rem)';
@@ -6438,9 +6440,9 @@ const PublicDisplay: React.FC = () => {
                 marginBottom: 'clamp(10px, 1.5cqmin, 18px)',
               }}
             >
-              <span>Round</span>
+              <span>Winner</span>
               <span>Prize</span>
-              <span style={{ textAlign: 'right' }}>Winner</span>
+              <span style={{ textAlign: 'right' }}>Round</span>
             </div>
             <ul
               style={{
@@ -6455,9 +6457,9 @@ const PublicDisplay: React.FC = () => {
                 justifyContent: nightBoardComfortable ? 'center' : 'flex-start',
               }}
             >
-              {roundWinnersBoard.map((w, idx) => (
+              {nightBoardList.map((w, idx) => (
                 <li
-                  key={`${w.roundNumber}-${w.playerName}-${idx}`}
+                  key={`${w.roundNumber}-${w.playerName}-${w.stageId || ''}-${idx}`}
                   style={{
                     display: 'grid',
                     gridTemplateColumns: colTemplate,
@@ -6472,15 +6474,22 @@ const PublicDisplay: React.FC = () => {
                 >
                   <span
                     style={{
-                      fontWeight: 800,
-                      fontSize: roundSize,
-                      color: 'rgba(255,255,255,0.92)',
-                      lineHeight: 1.15,
+                      fontWeight: 900,
+                      fontSize: winnerSize,
+                      color: '#f3fffa',
+                      textAlign: 'left',
+                      lineHeight: 1.12,
                       wordBreak: 'break-word',
-                      textShadow: '0 2px 10px rgba(0,0,0,0.4)',
+                      textShadow: '0 3px 16px rgba(0,0,0,0.5), 0 0 24px rgba(0,255,170,0.18)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-start',
+                      gap: 'clamp(8px, 1.2cqmin, 14px)',
+                      minWidth: 0,
                     }}
                   >
-                    {w.roundName || `Round ${w.roundNumber}`}
+                    <PlayerAvatar avatar={w.avatar} name={w.playerName} size="md" />
+                    {w.playerName}
                   </span>
                   <span
                     style={{
@@ -6490,27 +6499,24 @@ const PublicDisplay: React.FC = () => {
                       lineHeight: 1.15,
                       wordBreak: 'break-word',
                       textShadow: '0 2px 10px rgba(0,0,0,0.4)',
+                      minWidth: 0,
                     }}
                   >
                     {(w.prize || '').trim() || '—'}
                   </span>
                   <span
                     style={{
-                      fontWeight: 900,
-                      fontSize: winnerSize,
-                      color: '#f3fffa',
+                      fontWeight: 800,
+                      fontSize: roundSize,
+                      color: 'rgba(255,255,255,0.82)',
                       textAlign: 'right',
-                      lineHeight: 1.12,
+                      lineHeight: 1.15,
                       wordBreak: 'break-word',
-                      textShadow: '0 3px 16px rgba(0,0,0,0.5), 0 0 24px rgba(0,255,170,0.18)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'flex-end',
-                      gap: 'clamp(8px, 1.2cqmin, 14px)',
+                      textShadow: '0 2px 10px rgba(0,0,0,0.4)',
+                      minWidth: 0,
                     }}
                   >
-                    <PlayerAvatar avatar={w.avatar} name={w.playerName} size="md" />
-                    {w.playerName}
+                    {w.roundName || `Round ${w.roundNumber}`}
                   </span>
                 </li>
               ))}
