@@ -964,10 +964,11 @@ body {
   align-self: flex-start;
 }
 
-/* Corner bingo ball. Flush to the card corner, out of flow. */
+/* Bingo ball. Bottom-left, out of flow, so it does not cover the title. */
 .App .public-display .call-num-ball {
   position: absolute;
-  top: 0;
+  top: auto;
+  bottom: 0;
   left: 0;
   z-index: 6;
   width: 32px;
@@ -1097,6 +1098,12 @@ body {
   overflow: hidden;
   justify-content: flex-start;
   gap: clamp(2px, 0.35cqmin, 5px);
+}
+
+/* Leave the bottom-left ball a clear strip. 32px ball minus the card's 6px pad. */
+.App .public-display .call-item .call-song-info {
+  box-sizing: border-box;
+  padding-bottom: 26px;
 }
 
 .App .call-carousel-col-inner > .call-item:hover {

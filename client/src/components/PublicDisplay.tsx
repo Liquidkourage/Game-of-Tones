@@ -1762,7 +1762,9 @@ const PublicDisplay: React.FC = () => {
 
   /**
    * Pixel box available for title+artist text inside one call card (measured layout
-   * minus card padding). No call-# chip — full width on every line.
+   * minus card padding). Full width on every line. The call number sits in a
+   * bottom-left strip (32px ball, 6px of which is the card pad), so that strip
+   * is not part of the text box.
    */
   function callCardFitBox(
     layout: '5x15' | 'carousel',
@@ -1779,7 +1781,8 @@ const PublicDisplay: React.FC = () => {
     // Col clientWidth is border-box (includes column pad). Match DOM content width.
     const innerColW = Math.max(32, colWidthPx - 2 * CALL_CARD_COLUMN_PAD_X_PX);
     const contentW = Math.max(32, innerColW - 2 * CALL_CARD_PAD_X_PX);
-    const boxHeightPx = Math.max(20, rowPx - 2 * CALL_CARD_PAD_Y_PX);
+    const callNumBallInsetPx = 32 - CALL_CARD_PAD_Y_PX;
+    const boxHeightPx = Math.max(20, rowPx - 2 * CALL_CARD_PAD_Y_PX - callNumBallInsetPx);
     return {
       boxWidthPx: contentW,
       firstLineWidthPx: contentW,
@@ -4553,8 +4556,8 @@ const PublicDisplay: React.FC = () => {
   };
 
   /**
-   * Call number as a bingo ball in the top-left.
-   * Absolute overlay: it does not pad, notch, or reflow the title.
+   * Call number as a bingo ball in the bottom-left.
+   * Absolute overlay: the title keeps full width and sits above the ball.
    */
   const renderCallNumberOverlay = (
     callNum: number | '',
