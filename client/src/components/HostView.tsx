@@ -1961,6 +1961,7 @@ const HostView: React.FC = () => {
   /** Cards dealt per player at round start (1–3); locked while live. */
   const [maxPlayerBingoCards, setMaxPlayerBingoCards] = useState(1);
   const [bingoWinPolicy, setBingoWinPolicy] = useState<BingoWinPolicy>('any_round');
+  const [oneWinPerRound, setOneWinPerRound] = useState(false);
   const [gameLayout, setGameLayout] = useState<GameLayout>('classic');
 
   // Handler to update public display font size
@@ -2017,6 +2018,12 @@ const HostView: React.FC = () => {
     setBingoWinPolicy(next);
     if (socket && roomId) {
       socket.emit('set-bingo-win-policy', { roomId, bingoWinPolicy: next });
+    }
+  };
+  const updateOneWinPerRound = (next: boolean) => {
+    setOneWinPerRound(next);
+    if (socket && roomId) {
+      socket.emit('set-bingo-win-policy', { roomId, oneWinPerRound: next });
     }
   };
   /** Letters as a 5-tuple for rendering (falls back to BINGO until input is 5 chars). */
@@ -5651,6 +5658,9 @@ const HostView: React.FC = () => {
       if (payload?.bingoWinPolicy != null) {
         setBingoWinPolicy(normalizeBingoWinPolicy(payload.bingoWinPolicy, 'any_round'));
       }
+      if (typeof payload?.oneWinPerRound === 'boolean') {
+        setOneWinPerRound(payload.oneWinPerRound);
+      }
     });
 
     newSocket.on('max-player-bingo-cards-updated', (data: any) => {
@@ -5662,6 +5672,9 @@ const HostView: React.FC = () => {
     newSocket.on('bingo-win-policy-updated', (data: any) => {
       if (data?.bingoWinPolicy != null) {
         setBingoWinPolicy(normalizeBingoWinPolicy(data.bingoWinPolicy, 'any_round'));
+      }
+      if (typeof data?.oneWinPerRound === 'boolean') {
+        setOneWinPerRound(data.oneWinPerRound);
       }
     });
 
@@ -13091,6 +13104,7 @@ const HostView: React.FC = () => {
       if (p.bingoColumnLetters != null) setBingoColumnLetters(p.bingoColumnLetters);
       if (p.maxPlayerBingoCards != null) setMaxPlayerBingoCards(p.maxPlayerBingoCards);
       if (p.bingoWinPolicy != null) setBingoWinPolicy(p.bingoWinPolicy);
+      if (typeof p.oneWinPerRound === 'boolean') setOneWinPerRound(p.oneWinPerRound);
       if (p.gameLayout != null) setGameLayout(p.gameLayout);
     };
     apply(loadHostPreferences(hostId));
@@ -13136,6 +13150,7 @@ const HostView: React.FC = () => {
       bingoColumnLetters: normalizeBingoColumnLetters(bingoColumnLetters) ?? DEFAULT_BINGO_COLUMN_LETTERS,
       maxPlayerBingoCards,
       bingoWinPolicy,
+      oneWinPerRound,
       gameLayout,
     };
     saveHostPreferences(hostAccount.id, prefs);
@@ -13184,6 +13199,7 @@ const HostView: React.FC = () => {
     bingoColumnLetters,
     maxPlayerBingoCards,
     bingoWinPolicy,
+    oneWinPerRound,
     gameLayout,
   ]);
 
@@ -13225,6 +13241,7 @@ const HostView: React.FC = () => {
     updateBingoColumnLetters(saved.bingoColumnLetters ?? bingoColumnLetters);
     updateMaxPlayerBingoCards(saved.maxPlayerBingoCards ?? maxPlayerBingoCards);
     updateBingoWinPolicy(saved.bingoWinPolicy ?? bingoWinPolicy);
+    updateOneWinPerRound(saved.oneWinPerRound ?? oneWinPerRound);
     updatePublicDisplayCallListMode('auto');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- room sync after socket ready / prefs hydrate
   }, [socket, roomId, hostAccount?.id, hostPrefsHydrationNonce]);
@@ -16544,6 +16561,8 @@ const HostView: React.FC = () => {
                 }}
                 bingoWinPolicy={bingoWinPolicy}
                 onBingoWinPolicyChange={updateBingoWinPolicy}
+                oneWinPerRound={oneWinPerRound}
+                onOneWinPerRoundChange={updateOneWinPerRound}
                 snippetLength={snippetLength}
                 onSnippetLengthChange={handleSnippetLengthChange}
                 randomStarts={randomStarts}

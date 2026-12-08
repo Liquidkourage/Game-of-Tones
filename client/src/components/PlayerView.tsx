@@ -1528,11 +1528,13 @@ const PlayerView: React.FC = () => {
       if (data.success) {
         setBingoStatus('success');
         setBingoMessage(
-          data.hybridUnofficial || data.priorWinUnofficial
+          data.hybridUnofficial || data.priorWinUnofficial || data.priorRoundUnofficial
             ? data.message ||
               (data.priorWinUnofficial
                 ? 'Pattern complete! (You already won this event — round continues.)'
-                : 'Pattern complete! (Online — round continues for in-person prize.)')
+                : data.priorRoundUnofficial
+                  ? 'Pattern complete! (You already won this round — it continues for everyone else.)'
+                  : 'Pattern complete! (Online — round continues for in-person prize.)')
             : data.message || 'BINGO! You win!'
         );
         setGameState(prev => ({ ...prev, hasBingo: true }));

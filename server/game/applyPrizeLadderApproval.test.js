@@ -8,7 +8,7 @@ const {
   validateBingoForPattern,
   cardWithClientMarks,
 } = require('./validateBingo');
-const { applyBingoApprovalAwards } = require('./applyPrizeLadderApproval');
+const { applyBingoApprovalAwards, keepSingleMatchedStage } = require('./applyPrizeLadderApproval');
 const { makeGridCard, markPositions, allPlayableSongIds } = require('./testHelpers');
 
 function callIdsForPositions(card, positions) {
@@ -211,5 +211,20 @@ describe('applyPrizeLadderApproval — host approve path', () => {
     const result = approve(room, claimCard, { continueRound: true });
     assert.deepEqual(result.awardedStageIds, ['s1']);
     assert.equal(result.keepPlaying, true);
+  });
+});
+
+describe('keepSingleMatchedStage', () => {
+  it('keeps the later prize when one card finishes two line stages', () => {
+    const ladder = [
+      { id: 's1', pattern: 'line', linesRequired: 1 },
+      { id: 's2', pattern: 'line', linesRequired: 2 },
+    ];
+    const kept = keepSingleMatchedStage(ladder, [
+      { id: 's1', label: 'Any 1 line' },
+      { id: 's2', label: 'Any 2 lines' },
+    ]);
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0].id, 's2');
   });
 });

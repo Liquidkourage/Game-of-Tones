@@ -93,6 +93,7 @@ const {
 const {
   applyBingoApprovalAwards,
   markCardDisqualifiedStages,
+  keepSingleMatchedStage,
 } = require('./game/applyPrizeLadderApproval');
 const callState = require('./game/callState');
 
@@ -780,6 +781,11 @@ function bingoWinPolicyForRoom(room) {
   return normalizeBingoWinPolicy(room?.bingoWinPolicy, 'any_round');
 }
 
+/** One official prize per player inside the current round. Independent of the night-long one-win policy. */
+function oneWinPerRoundForRoom(room) {
+  return room?.oneWinPerRound === true;
+}
+
 async function recordPlayerDataJoin(room, player, preferences) {
   if (!db || !player?.clientId || !room?.id) return;
   try {
@@ -941,6 +947,12 @@ function findPriorPlayerByClientId(room, clientId, excludeSocketId) {
     if (p.clientId === clientId) return p;
   }
   return null;
+}
+
+function snapshotPlayerByClientId(room, clientId) {
+  const list = room?.snapshotPlayersByClientId;
+  if (!clientId || !Array.isArray(list)) return null;
+  return list.find((player) => player && player.clientId === clientId) || null;
 }
 
 async function clearPlayerDataForRoom(roomId) {
@@ -3822,6 +3834,14 @@ function clearPlayerBingoCallState(room) {
   });
 }
 
+/** Clear the per-round win cap so the next round can be won again. */
+function clearPlayerRoundBingoWins(room) {
+  if (!room?.players) return;
+  room.players.forEach((player) => {
+    player.hasOfficialRoundWin = false;
+  });
+}
+
 /** Clear official win flags and per-card DQs (any_round mode / end of event / next round). */
 function clearPlayerSessionBingoWins(room) {
   if (!room?.players) return;
@@ -3850,13 +3870,17 @@ function disqualifyPlayerBingoCard(player, cardId) {
 function emitUnofficialBingoAck(io, room, roomId, socket, player, validationResult, reason) {
   player.hasBingo = true;
   const isPriorWin = reason === 'prior_session_win';
+  const isPriorRoundWin = reason === 'prior_round_win';
   socket.emit('bingo-result', {
     success: true,
     hybridUnofficial: reason === 'hybrid_remote',
     priorWinUnofficial: isPriorWin,
+    priorRoundUnofficial: isPriorRoundWin,
     message: isPriorWin
       ? 'You completed the pattern! (You already won this event — the round continues.)'
-      : 'You completed the pattern! (Online — the round continues until an in-person player wins.)',
+      : isPriorRoundWin
+        ? 'You completed the pattern! (You already won this round — it continues for everyone else.)'
+        : 'You completed the pattern! (Online — the round continues until an in-person player wins.)',
     awaitingVerification: false,
     isWinner: false,
   });
@@ -3907,6 +3931,7 @@ function clearRoundScopedRoomState(room, roomId, opts = {}) {
 
   // Always unlock bingo calls when wiping round scope (even if card refs are kept briefly).
   clearPlayerBingoCallState(room);
+  clearPlayerRoundBingoWins(room);
   if (resetPlayerCardState && room.players) {
     room.players.forEach((player) => {
       player.bingoCard = null;
@@ -4507,6 +4532,7 @@ function publicDisplayRoomStateExtras(room) {
     maxPlayerBingoCards: maxPlayerBingoCardsForRoom(room),
     maxSongRequestsPerPlayer: maxSongRequestsPerPlayerForRoom(room),
     bingoWinPolicy: bingoWinPolicyForRoom(room),
+    oneWinPerRound: oneWinPerRoundForRoom(room),
     currentRoundName: roundName || null,
     currentRoundPrize: prize || null,
     currentRoundPlaylistNames: playlistNames,
@@ -6727,6 +6753,7 @@ io.on('connection', (socket) => {
           maxPlayerBingoCards: 1,
           maxSongRequestsPerPlayer: DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
           bingoWinPolicy: 'any_round',
+          oneWinPerRound: false,
           songRequests: [],
           createdAt: new Date().toISOString()
         };
@@ -6806,6 +6833,9 @@ io.on('connection', (socket) => {
           }
           if (p.bingoWinPolicy === 'one_win' || p.bingoWinPolicy === 'any_round') {
             room.bingoWinPolicy = p.bingoWinPolicy;
+          }
+          if (typeof p.oneWinPerRound === 'boolean') {
+            room.oneWinPerRound = p.oneWinPerRound;
           }
           routineServerLog(
             `🔤 Seeded projector defaults from saved host prefs for room ${roomId} (letter reveal ${letterRevealIntervalSecForRoom(room)}s)`,
@@ -6995,7 +7025,12 @@ io.on('connection', (socket) => {
       name: playerName,
       isHost: effectiveIsHost,
       hasBingo: priorPlayer?.hasBingo === true,
-      hasOfficialBingoWin: priorPlayer?.hasOfficialBingoWin === true,
+      hasOfficialBingoWin:
+        priorPlayer?.hasOfficialBingoWin === true ||
+        (!priorPlayer && snapshotPlayerByClientId(room, clientId)?.hasOfficialBingoWin === true),
+      hasOfficialRoundWin:
+        priorPlayer?.hasOfficialRoundWin === true ||
+        (!priorPlayer && snapshotPlayerByClientId(room, clientId)?.hasOfficialRoundWin === true),
       disqualifiedCardIds: Array.isArray(priorPlayer?.disqualifiedCardIds)
         ? [...priorPlayer.disqualifiedCardIds]
         : [],
@@ -8541,19 +8576,28 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Host: official bingo win policy (any_round | one_win)
+  // Host: night win policy (any_round | one_win) and the separate per-round cap.
   socket.on('set-bingo-win-policy', (data = {}) => {
     try {
-      const { roomId, bingoWinPolicy } = data;
+      const { roomId, bingoWinPolicy, oneWinPerRound } = data;
       const room = rooms.get(roomId);
       if (!room) return;
       const isCurrentHost =
         room.host === socket.id || (room.players.get(socket.id) && room.players.get(socket.id).isHost);
       if (!isCurrentHost) return;
-      const next = normalizeBingoWinPolicy(bingoWinPolicy, bingoWinPolicyForRoom(room));
-      room.bingoWinPolicy = next;
-      io.to(roomId).emit('bingo-win-policy-updated', { bingoWinPolicy: next });
-      routineServerLog(`🏅 Bingo win policy for room ${roomId}: ${next}`);
+      if (bingoWinPolicy != null) {
+        room.bingoWinPolicy = normalizeBingoWinPolicy(bingoWinPolicy, bingoWinPolicyForRoom(room));
+      }
+      if (typeof oneWinPerRound === 'boolean') {
+        room.oneWinPerRound = oneWinPerRound;
+      }
+      io.to(roomId).emit('bingo-win-policy-updated', {
+        bingoWinPolicy: bingoWinPolicyForRoom(room),
+        oneWinPerRound: oneWinPerRoundForRoom(room),
+      });
+      routineServerLog(
+        `🏅 Bingo win policy for room ${roomId}: ${bingoWinPolicyForRoom(room)}; one per round: ${oneWinPerRoundForRoom(room)}`,
+      );
     } catch (e) {
       console.error('❌ Error setting bingo win policy:', e?.message || e);
     }
@@ -8693,14 +8737,33 @@ io.on('connection', (socket) => {
     const claimCard = hasClientMarks
       ? cardWithClientMarks(bingoCard, claimMarkedPositions)
       : bingoCard;
-    const validationResult = validateBingoForPattern(claimCard, room);
+    let validationResult = validateBingoForPattern(claimCard, room);
+    if (
+      oneWinPerRoundForRoom(room) &&
+      Array.isArray(validationResult?.matchedStages) &&
+      validationResult.matchedStages.length > 1
+    ) {
+      const [only] = keepSingleMatchedStage(room.patternPrizeLadder, validationResult.matchedStages);
+      const positions = Array.isArray(only?.winningPositions) ? only.winningPositions : validationResult.winningPositions;
+      validationResult = {
+        ...validationResult,
+        matchedStages: only ? [only] : [],
+        winningPositions: positions,
+        reason: only?.label ? `Prize stage complete: ${only.label}` : validationResult.reason,
+      };
+    }
 
     const hybridMode = !!room.hybridInPersonPlusOnline;
     const isRemotePlayer = hybridMode && player.inPerson === false;
     const oneWinOnly = bingoWinPolicyForRoom(room) === 'one_win';
-    const alreadyWonSession = player.hasOfficialBingoWin === true;
-    const treatAsUnofficial =
-      isRemotePlayer || (oneWinOnly && alreadyWonSession && !isRemotePlayer);
+    const alreadyWonSession = oneWinOnly && player.hasOfficialBingoWin === true;
+    const alreadyWonRound = oneWinPerRoundForRoom(room) && player.hasOfficialRoundWin === true;
+    const treatAsUnofficial = isRemotePlayer || alreadyWonSession || alreadyWonRound;
+    const unofficialReason = isRemotePlayer
+      ? 'hybrid_remote'
+      : alreadyWonSession
+        ? 'prior_session_win'
+        : 'prior_round_win';
 
     if (treatAsUnofficial) {
       if (validationResult.valid) {
@@ -8711,14 +8774,15 @@ io.on('connection', (socket) => {
           socket,
           player,
           validationResult,
-          isRemotePlayer ? 'hybrid_remote' : 'prior_session_win',
+          unofficialReason,
         );
       } else {
         socket.emit('bingo-result', {
           success: false,
           reason: validationResult.reason || 'Pattern not complete or invalid marks',
           hybridUnofficial: isRemotePlayer,
-          priorWinUnofficial: !isRemotePlayer,
+          priorWinUnofficial: alreadyWonSession,
+          priorRoundUnofficial: alreadyWonRound && !alreadyWonSession,
         });
       }
       return;
@@ -9088,6 +9152,8 @@ io.on('connection', (socket) => {
       );
       // End-round always marks a session win; continue only does so under one_win policy
       // (set again after card DQ below). For any_round + continue, other cards can still win.
+      // A verified prize also counts as this round's win for the separate per-round cap.
+      player.hasOfficialRoundWin = true;
       if (!keepPlayingEarly) {
         player.hasOfficialBingoWin = true;
       }
@@ -9603,6 +9669,7 @@ io.on('connection', (socket) => {
     
     // Reset all player bingo status but keep their cards
     clearPlayerBingoCallState(room);
+    clearPlayerRoundBingoWins(room);
     clearPlayerSessionBingoWins(room);
     playerBingoCards.forEachBingoCardInRoomMaps(room, resetBingoCardMarks);
     
@@ -9733,6 +9800,7 @@ io.on('connection', (socket) => {
     
     // Reset all player states but keep them in the room
     clearPlayerBingoCallState(room);
+    clearPlayerRoundBingoWins(room);
     if (bingoWinPolicyForRoom(room) === 'any_round') {
       clearPlayerSessionBingoWins(room);
     }
@@ -9825,6 +9893,7 @@ io.on('connection', (socket) => {
     
     clearPublicDisplaySessionState(room);
     clearPlayerBingoCallState(room);
+    clearPlayerRoundBingoWins(room);
     clearPlayerSessionBingoWins(room);
     
     // Notify all clients that the entire game session has ended
@@ -10118,6 +10187,7 @@ io.on('connection', (socket) => {
       room.bingoVerificationQueue = [];
       clearPublicDisplaySessionState(room);
       clearPlayerBingoCallState(room);
+      clearPlayerRoundBingoWins(room);
       if (bingoWinPolicyForRoom(room) === 'any_round') {
         clearPlayerSessionBingoWins(room);
       }
@@ -10245,6 +10315,7 @@ io.on('connection', (socket) => {
         // Hosts often Start Game for the next planned round without start-next-round;
         // never carry a prior-round call lock into this start. Session wins depend on policy.
         clearPlayerBingoCallState(room);
+        clearPlayerRoundBingoWins(room);
         if (bingoWinPolicyForRoom(room) === 'any_round') {
           clearPlayerSessionBingoWins(room);
         } else {
@@ -10740,6 +10811,7 @@ io.on('connection', (socket) => {
           maxPlayerBingoCards: 1,
           maxSongRequestsPerPlayer: DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
           bingoWinPolicy: 'any_round',
+          oneWinPerRound: false,
           songRequests: [],
         };
         rooms.set(roomId, newRoom);
@@ -17209,6 +17281,7 @@ app.post('/api/host/rooms', async (req, res) => {
         maxPlayerBingoCards: 1,
         maxSongRequestsPerPlayer: DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
         bingoWinPolicy: 'any_round',
+        oneWinPerRound: false,
         songRequests: [],
         createdAt: new Date().toISOString(),
       };

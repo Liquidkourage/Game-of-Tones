@@ -114,6 +114,8 @@ type HostSettingsPanelProps = {
   onHybridChange: (v: boolean) => void;
   bingoWinPolicy: BingoWinPolicy;
   onBingoWinPolicyChange: (v: BingoWinPolicy) => void;
+  oneWinPerRound: boolean;
+  onOneWinPerRoundChange: (v: boolean) => void;
   snippetLength: number;
   onSnippetLengthChange: (n: number) => void;
   randomStarts: 'none' | 'early' | 'random';
@@ -151,6 +153,8 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   onHybridChange,
   bingoWinPolicy,
   onBingoWinPolicyChange,
+  oneWinPerRound,
+  onOneWinPerRoundChange,
   snippetLength,
   onSnippetLengthChange,
   randomStarts,
@@ -298,7 +302,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
             {(
               [
                 ['any_round', 'Any round'],
-                ['one_win', 'One win only'],
+                ['one_win', 'Once a night'],
               ] as const
             ).map(([val, label]) => (
               <button
@@ -312,14 +316,30 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
                 onClick={() => onBingoWinPolicyChange(val)}
                 title={
                   val === 'one_win'
-                    ? 'After a verified win, later pattern completes get a shout-out but do not pause the round.'
-                    : 'Players can call an official (pausing) bingo each round.'
+                    ? 'One official win for the whole night. Later rounds get a shout-out and do not pause.'
+                    : 'Players can win an official prize again each new round.'
                 }
               >
                 {label}
               </button>
             ))}
           </div>
+        </div>
+
+        <div className="host-settings-cockpit__row">
+          <span className="host-settings-cockpit__label">This round</span>
+          <label
+            className="host-settings-cockpit__toggle"
+            title="Each player can take one prize this round. They can win again next round, unless Once a night is also on."
+          >
+            <input
+              type="checkbox"
+              className="host-control-checkbox"
+              checked={oneWinPerRound}
+              onChange={(e) => onOneWinPerRoundChange(e.target.checked)}
+            />
+            <span>One win per round</span>
+          </label>
         </div>
 
         <div className="host-settings-cockpit__row">

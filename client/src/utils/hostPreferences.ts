@@ -38,6 +38,11 @@ export type HostPreferencesV1 = {
    * get acknowledgment without pausing the round (same shape as hybrid online bingo).
    */
   bingoWinPolicy: BingoWinPolicy;
+  /**
+   * Separate from bingoWinPolicy. When true, each player can take one official prize
+   * in the current round. The next round clears it, unless the night policy is one_win.
+   */
+  oneWinPerRound: boolean;
   /** Host UI layout preset (Game + other tabs). Default classic = full chrome. */
   gameLayout: GameLayout;
   /**
@@ -95,6 +100,7 @@ export function defaultHostPreferences(): HostPreferencesV1 {
     bingoColumnLetters: DEFAULT_BINGO_COLUMN_LETTERS,
     maxPlayerBingoCards: 1,
     bingoWinPolicy: 'any_round',
+    oneWinPerRound: false,
     gameLayout: 'classic',
     autoCreatePlayedSpotifyPlaylist: false,
   };
@@ -147,6 +153,8 @@ export function sanitizeHostPreferences(raw: unknown): Partial<HostPreferencesV1
         parsed.bingoWinPolicy === 'one_win' || parsed.bingoWinPolicy === 'any_round'
           ? parsed.bingoWinPolicy
           : undefined,
+      oneWinPerRound:
+        typeof parsed.oneWinPerRound === 'boolean' ? parsed.oneWinPerRound : undefined,
       gameLayout:
         parsed.gameLayout != null ? normalizeGameLayout(parsed.gameLayout, 'classic') : undefined,
       autoCreatePlayedSpotifyPlaylist:
