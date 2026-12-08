@@ -3190,6 +3190,8 @@ const PublicDisplay: React.FC = () => {
         setRoundStartCountdownEndsAt(roundStartCountdownEndsAtFromPayload(data.roundStartCountdownEndsAt));
       }
       setWinnerCardModal(null);
+      setShowWinnerBanner(false);
+      setWinnerName('');
       setIsVerificationPending(false);
       setShowNightBoard(false);
       setSponsorScreen((prev) => ({ ...prev, visible: false }));
@@ -3471,6 +3473,20 @@ const PublicDisplay: React.FC = () => {
 
     newSocket.on('round-display-meta', (data: any) => {
       // Authoritative host push — allow clearing round header fields when prep changes.
+      if (Object.prototype.hasOwnProperty.call(data || {}, 'patternPrizeLadder')) {
+        if (Array.isArray(data.patternPrizeLadder)) {
+          setPatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
+        } else {
+          setPatternPrizeLadder(null);
+        }
+      }
+      if (data?.clearWinnerOverlay) {
+        setWinnerCardModal(null);
+        setShowWinnerBanner(false);
+        setWinnerName('');
+        setShowNightBoard(false);
+        setIsVerificationPending(false);
+      }
       if (data?.currentRoundName !== undefined) {
         setCurrentRoundName(
           typeof data.currentRoundName === 'string' && data.currentRoundName.trim()
@@ -3547,6 +3563,7 @@ const PublicDisplay: React.FC = () => {
       setRoundStartCountdownEndsAt(null);
       console.log('Game restarted:', data);
       setWinnerCardModal(null);
+      if (data?.resetToSetup) setPatternPrizeLadder(null);
       // Night winners are session state. Only apply when the server sends them
       // (restart-game clears; reset-game / between-round advance must not wipe a
       // board the host just revealed — that race felt "wired backwards").
@@ -3619,6 +3636,7 @@ const PublicDisplay: React.FC = () => {
       console.log('Next round reset (public display):', data);
       setWinnerCardModal(null);
       setShowNightBoard(false);
+      setPatternPrizeLadder(null);
       setCurrentRoundName(null);
       setCurrentRoundPrize(null);
       setRoomPhase('waiting');

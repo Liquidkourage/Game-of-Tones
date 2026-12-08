@@ -5096,15 +5096,36 @@ const HostView: React.FC = () => {
       }, 500);
     });
 
+    const patchHostPlayerCardEntry = (
+      entry: any,
+      songId: string,
+      mode: 'set' | 'clear',
+      title = '',
+      artist = '',
+    ) => {
+      const list =
+        Array.isArray(entry?.cards) && entry.cards.length > 0
+          ? entry.cards
+          : entry?.card
+            ? [entry.card]
+            : [];
+      if (!list.length) return entry;
+      const cards = list.map((card: any) => {
+        if (!card?.squares) return card;
+        const squares =
+          mode === 'set'
+            ? patchSquaresWithAlias(card.squares, songId, title, artist)
+            : patchSquaresClearAlias(card.squares, songId);
+        return { ...card, squares };
+      });
+      return { ...entry, card: cards[0], cards };
+    };
+
     const patchHostPlayerCardsForAlias = (songId: string, title: string, artist: string) => {
       setPlayerCards((prev) => {
         const next = new Map(prev);
-        Array.from(next.entries()).forEach(([pid, card]) => {
-          if (!card?.squares) return;
-          next.set(pid, {
-            ...card,
-            squares: patchSquaresWithAlias(card.squares, songId, title, artist),
-          });
+        Array.from(next.entries()).forEach(([pid, entry]) => {
+          next.set(pid, patchHostPlayerCardEntry(entry, songId, 'set', title, artist));
         });
         return next;
       });
@@ -5124,12 +5145,8 @@ const HostView: React.FC = () => {
     const patchHostPlayerCardsClearAlias = (songId: string) => {
       setPlayerCards((prev) => {
         const next = new Map(prev);
-        Array.from(next.entries()).forEach(([pid, card]) => {
-          if (!card?.squares) return;
-          next.set(pid, {
-            ...card,
-            squares: patchSquaresClearAlias(card.squares, songId),
-          });
+        Array.from(next.entries()).forEach(([pid, entry]) => {
+          next.set(pid, patchHostPlayerCardEntry(entry, songId, 'clear'));
         });
         return next;
       });
@@ -10575,6 +10592,7 @@ const HostView: React.FC = () => {
       roundName: r.name || `Round ${idx + 1}`,
       prize: typeof r.prize === 'string' ? r.prize.trim() : '',
       playlistNames: (r.playlistNames || []).slice(0, 5),
+      patternPrizeLadder: ladderIsActiveClient(r.patternPrizeLadder) ? r.patternPrizeLadder : null,
     });
   }, [socket, roomId]);
 
@@ -10594,6 +10612,10 @@ const HostView: React.FC = () => {
     displayMetaRoundIndex >= 0
       ? (eventRounds[displayMetaRoundIndex]?.playlistNames || []).slice(0, 5).join('\0')
       : '';
+  const activeRoundDisplayLadderKey =
+    displayMetaRoundIndex >= 0
+      ? JSON.stringify(eventRounds[displayMetaRoundIndex]?.patternPrizeLadder ?? null)
+      : '';
 
   useEffect(() => {
     if (!socket || !roomId) return;
@@ -10606,6 +10628,7 @@ const HostView: React.FC = () => {
     activeRoundDisplayName,
     activeRoundDisplayPrize,
     activeRoundDisplayPlaylistNames,
+    activeRoundDisplayLadderKey,
     syncRoundDisplayMeta,
   ]);
 

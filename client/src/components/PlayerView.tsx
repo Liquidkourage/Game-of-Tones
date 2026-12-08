@@ -155,7 +155,7 @@ interface GameState {
     label?: string;
     prize?: string;
     claimedBy?: { playerName?: string };
-  }>;
+  }> | null;
 }
 
 interface VenueBranding {
@@ -355,12 +355,16 @@ function patternFieldsFromServerPayload(
       ? normalizePatternComposite(data?.patternComposite) ?? prev?.patternComposite ?? undefined
       : undefined;
 
-  const ladder =
-    Array.isArray(data?.patternPrizeLadder) && data.patternPrizeLadder.length >= 2
+  const ladderSpecified =
+    data != null && Object.prototype.hasOwnProperty.call(data, 'patternPrizeLadder');
+  const previousLadder = prev?.patternPrizeLadder;
+  const ladder = ladderSpecified
+    ? Array.isArray(data.patternPrizeLadder) && data.patternPrizeLadder.length >= 2
       ? data.patternPrizeLadder
-      : Array.isArray(prev?.patternPrizeLadder) && (prev?.patternPrizeLadder?.length || 0) >= 2
-        ? prev?.patternPrizeLadder
-        : undefined;
+      : null
+    : Array.isArray(previousLadder) && previousLadder.length >= 2
+      ? previousLadder
+      : undefined;
 
   if (pattern === 'custom') {
     const nameFromServer =
@@ -375,7 +379,7 @@ function patternFieldsFromServerPayload(
       customMatchAllowMirror: !!data?.customMatchAllowMirror,
       customMatchAnywhere: !!data?.customMatchAnywhere,
       customPatternName: nameFromServer != null ? nameFromServer : prev?.customPatternName || '',
-      ...(ladder ? { patternPrizeLadder: ladder } : {}),
+      ...(ladder !== undefined ? { patternPrizeLadder: ladder } : {}),
     };
   }
 
@@ -389,7 +393,7 @@ function patternFieldsFromServerPayload(
     customMatchAllowMirror: false,
     customMatchAnywhere: false,
     customPatternName: undefined,
-    ...(ladder ? { patternPrizeLadder: ladder } : {}),
+    ...(ladder !== undefined ? { patternPrizeLadder: ladder } : {}),
   };
 }
 

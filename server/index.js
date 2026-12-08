@@ -1017,54 +1017,65 @@ function songAliasDisplayFields(songId, fallbackName, fallbackArtist, orgId) {
   };
 }
 
-function patchSongAliasOnAllCards(orgId, songId, title, artist) {
-  const touchSquare = (sq) => {
-    if (sq && sq.songId === songId) {
-      sq.customSongName = title;
-      sq.customArtistName = cleanArtistName(artist || '');
-    }
-  };
-  for (const room of rooms.values()) {
-    if (room.dbOrganizationId !== orgId) continue;
-    if (room.bingoCards) {
-      for (const card of room.bingoCards.values()) {
-        if (!card?.squares) continue;
-        for (const sq of card.squares) touchSquare(sq);
-      }
-    }
-    if (room.players) {
-      for (const player of room.players.values()) {
-        if (player?.bingoCard?.squares) {
-          for (const sq of player.bingoCard.squares) touchSquare(sq);
-        }
-      }
+/** Walk every dealt copy, including multi-card lists and the saved-round cache. */
+function forEachDealtCardInRoom(room, fn) {
+  playerBingoCards.forEachBingoCardInRoomMaps(room, fn);
+  if (!room?.savedRoundCardsByKey) return;
+  for (const roundCards of room.savedRoundCardsByKey.values()) {
+    for (const value of roundCards.values()) {
+      for (const card of playerBingoCards.asBingoCardList(value)) fn(card);
     }
   }
 }
 
-function clearSongAliasOnAllCards(orgId, songId) {
-  const touchSquare = (sq) => {
-    if (sq && sq.songId === songId) {
-      sq.customSongName = cleanSongTitle(sq.songName || '');
-      delete sq.customArtistName;
-    }
-  };
+/**
+ * Apply a title change to every card in the org's live rooms, then push those
+ * cards back to the phones. The map value is a list, so walking only
+ * `card.squares` skipped every card after the first.
+ */
+function applySongAliasOnAllCards(orgId, songId, applySquare) {
+  const roomsTouched = [];
   for (const room of rooms.values()) {
     if (room.dbOrganizationId !== orgId) continue;
-    if (room.bingoCards) {
-      for (const card of room.bingoCards.values()) {
-        if (!card?.squares) continue;
-        for (const sq of card.squares) touchSquare(sq);
+    let touched = false;
+    forEachDealtCardInRoom(room, (card) => {
+      if (!card?.squares) return;
+      for (const sq of card.squares) {
+        if (!sq || sq.songId !== songId) continue;
+        applySquare(sq);
+        touched = true;
       }
-    }
-    if (room.players) {
-      for (const player of room.players.values()) {
-        if (player?.bingoCard?.squares) {
-          for (const sq of player.bingoCard.squares) touchSquare(sq);
-        }
-      }
+    });
+    if (touched) roomsTouched.push(room);
+  }
+  for (const room of roomsTouched) {
+    reemitAllPlayerBingoCards(room, { isNewCard: false });
+    if (!room.players) continue;
+    for (const [playerId, player] of room.players.entries()) {
+      const cards = playerBingoCards.asBingoCardList(
+        room.bingoCards?.get(playerId) || player?.bingoCards || player?.bingoCard,
+      );
+      const hasSong = cards.some((card) =>
+        (card?.squares || []).some((sq) => sq && sq.songId === songId),
+      );
+      if (hasSong) void persistPlayerDataCard(room, player, cards);
     }
   }
+}
+
+function patchSongAliasOnAllCards(orgId, songId, title, artist) {
+  const artistName = cleanArtistName(artist || '');
+  applySongAliasOnAllCards(orgId, songId, (sq) => {
+    sq.customSongName = title;
+    sq.customArtistName = artistName;
+  });
+}
+
+function clearSongAliasOnAllCards(orgId, songId) {
+  applySongAliasOnAllCards(orgId, songId, (sq) => {
+    sq.customSongName = cleanSongTitle(sq.songName || '');
+    delete sq.customArtistName;
+  });
 }
 
 function emitSongAliasEventToOrg(orgId, eventName, payload) {
@@ -4537,7 +4548,8 @@ function publicDisplayRoomStateExtras(room) {
     currentRoundPlaylistNames: playlistNames,
     showNightBoard: room.showNightBoard === true,
     sponsorScreen: sponsorScreenForClient(room),
-    ...(ladder && ladder.length >= 2 ? { patternPrizeLadder: ladder } : {}),
+    // Null when this round has no ladder, so a sync cannot leave the previous round's prizes up.
+    patternPrizeLadder: ladder && ladder.length >= 2 ? ladder : null,
   };
 }
 
@@ -8419,7 +8431,9 @@ io.on('connection', (socket) => {
       const isCurrentHost =
         room.host === socket.id || (room.players.get(socket.id) && room.players.get(socket.id).isHost);
       if (!isCurrentHost) return;
-      room.currentRoundName = sanitizeRoundNameText(data.roundName);
+      const nextRoundName = sanitizeRoundNameText(data.roundName);
+      const roundNameChanged = nextRoundName !== sanitizeRoundNameText(room.currentRoundName || '');
+      room.currentRoundName = nextRoundName;
       room.currentRoundPrize = sanitizeRoundPrizeText(data.prize);
       // Live play: keep 5×15 column headers locked. Prep/waiting: accept host round names
       // so projector headers follow round changes (next / load / prep select).
@@ -8432,10 +8446,28 @@ io.on('connection', (socket) => {
       } else {
         room.currentRoundPlaylistNames = sanitizeRoundPlaylistNames(data.playlistNames);
       }
+      // Prep and between rounds follow the round the host is looking at.
+      // A live round keeps the prizes already in play.
+      let clearWinnerOverlay = false;
+      if (!roomIsLivePlay(room)) {
+        if (Object.prototype.hasOwnProperty.call(data, 'patternPrizeLadder')) {
+          const seeded = cloneLadderForNewRound(data.patternPrizeLadder, { newIds: false });
+          room.patternPrizeLadder = seeded && seeded.length >= 2 ? seeded : null;
+        }
+        if (roundNameChanged) {
+          room.lastDisplayWinner = null;
+          room.showNightBoard = false;
+          clearNightBoardAutoHideTimer(room);
+          clearWinnerOverlay = true;
+        }
+      }
+      const displayLadder = ladderForClient(room.patternPrizeLadder);
       const payload = {
         currentRoundName: room.currentRoundName || null,
         currentRoundPrize: room.currentRoundPrize || null,
         currentRoundPlaylistNames: authoritativeRoundPlaylistNames(room),
+        patternPrizeLadder: displayLadder && displayLadder.length >= 2 ? displayLadder : null,
+        ...(clearWinnerOverlay ? { clearWinnerOverlay: true } : {}),
       };
       io.to(roomId).emit('round-display-meta', payload);
       routineServerLog(
@@ -9752,6 +9784,7 @@ io.on('connection', (socket) => {
     
     // Reset pattern to default
     room.pattern = 'line';
+    room.patternPrizeLadder = null;
     room.customPattern = new Set();
     room.customPatternName = '';
     room.customPatternReverse = false;
@@ -9823,6 +9856,7 @@ io.on('connection', (socket) => {
       showNightBoard: false,
       currentRoundName: null,
       currentRoundPrize: null,
+      patternPrizeLadder: null,
       resetToSetup: true,
       roomState: {
         gameState: 'waiting',

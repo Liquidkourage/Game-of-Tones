@@ -30,7 +30,9 @@ const PrizeLadderStrip: React.FC<PrizeLadderStripProps> = ({ stages, variant, cl
       role="status"
       aria-label="Prize ladder"
     >
-      <div className="prize-ladder-strip__rules">{PRIZE_LADDER_RULES_LINE}</div>
+      <div className="prize-ladder-strip__rules">
+        {variant === 'public' ? 'Prizes this round' : PRIZE_LADDER_RULES_LINE}
+      </div>
       <ul className="prize-ladder-strip__list">
         {rows.map((row) => (
           <li

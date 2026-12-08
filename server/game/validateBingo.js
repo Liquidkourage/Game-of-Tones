@@ -59,7 +59,8 @@ function patternMetaForClient(room) {
     customMask: Array.from(room?.customPattern || []),
     patternComposite: patternCompositeForClient(room),
     ...patternExtrasForClient(room),
-    ...(ladder && ladder.length >= 2 ? { patternPrizeLadder: ladder } : {}),
+    // Always present so a new round with no ladder clears the previous prize list.
+    patternPrizeLadder: ladder && ladder.length >= 2 ? ladder : null,
   };
 }
 
