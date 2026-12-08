@@ -1852,6 +1852,14 @@ const PublicDisplay: React.FC = () => {
     return Math.min(1800, Math.max(floor, 640 + n * 38));
   }, [compositeDemoSequences]);
   const revealToastTimerRef = useRef<NodeJS.Timeout | null>(null);
+  /** Continue-round celebration. Resume must not cancel this — that was the half-second flash. */
+  const winnerCardDismissTimerRef = useRef<number | null>(null);
+  const clearScheduledWinnerCardDismiss = () => {
+    if (winnerCardDismissTimerRef.current != null) {
+      window.clearTimeout(winnerCardDismissTimerRef.current);
+      winnerCardDismissTimerRef.current = null;
+    }
+  };
   const [showWinnerBanner, setShowWinnerBanner] = useState<boolean>(false);
   const [winnerName, setWinnerName] = useState<string>('');
   /** Verified winner card (shown full-screen after host accepts bingo). */
@@ -3192,6 +3200,7 @@ const PublicDisplay: React.FC = () => {
       if (data && Object.prototype.hasOwnProperty.call(data, 'roundStartCountdownEndsAt')) {
         setRoundStartCountdownEndsAt(roundStartCountdownEndsAtFromPayload(data.roundStartCountdownEndsAt));
       }
+      clearScheduledWinnerCardDismiss();
       setWinnerCardModal(null);
       setShowWinnerBanner(false);
       setWinnerName('');
@@ -3400,9 +3409,14 @@ const PublicDisplay: React.FC = () => {
                 setPatternPrizeLadder(normalizePatternPrizeLadder(data.patternPrizeLadder));
               }
               playPublicCelebrationSound();
+              clearScheduledWinnerCardDismiss();
               if (continueRound) {
-                // Brief celebration, then back to the live board (round keeps going).
-                window.setTimeout(() => setWinnerCardModal(null), 5500);
+                // Resume fires game-resumed almost immediately. That must not dismiss
+                // this card — the room needs time to read the win before the board returns.
+                winnerCardDismissTimerRef.current = window.setTimeout(() => {
+                  winnerCardDismissTimerRef.current = null;
+                  setWinnerCardModal(null);
+                }, 8000);
               }
             } else {
               if (continueRound) {
@@ -3456,6 +3470,7 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('public-winner-dismissed', () => {
+      clearScheduledWinnerCardDismiss();
       setWinnerCardModal(null);
       setShowWinnerBanner(false);
       setWinnerName('');
@@ -3557,14 +3572,16 @@ const PublicDisplay: React.FC = () => {
 
     newSocket.on('game-resumed', () => {
       setIsVerificationPending(false);
-      setWinnerCardModal(null);
       setPlaybackPaused(false);
+      // Accept & continue emits this as soon as the song resumes. Leave the winner
+      // card up; its own timer returns the board.
       console.log('▶️ Game resumed (display)');
     });
 
     newSocket.on('game-restarted', (data: any) => {
       setRoundStartCountdownEndsAt(null);
       console.log('Game restarted:', data);
+      clearScheduledWinnerCardDismiss();
       setWinnerCardModal(null);
       if (data?.resetToSetup) setPatternPrizeLadder(null);
       // Night winners are session state. Only apply when the server sends them
@@ -3637,6 +3654,7 @@ const PublicDisplay: React.FC = () => {
     // Handle next-round-reset event (full reset to setup)
     newSocket.on('next-round-reset', (data: any) => {
       console.log('Next round reset (public display):', data);
+      clearScheduledWinnerCardDismiss();
       setWinnerCardModal(null);
       setShowNightBoard(false);
       setPatternPrizeLadder(null);
