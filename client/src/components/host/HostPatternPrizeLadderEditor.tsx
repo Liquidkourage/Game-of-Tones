@@ -7,6 +7,8 @@ import {
 } from '../../utils/patternPrizeLadder';
 import './HostPatternPrizeLadderEditor.css';
 
+const PRIZE_IDEAS = ['Extra request next week', 'Name a category next week'];
+
 const STAGE_PATTERN_OPTIONS: { value: string; label: string }[] = [
   { value: 'line', label: 'Any N lines' },
   { value: 'four_corners', label: 'Four corners' },
@@ -31,6 +33,27 @@ const HostPatternPrizeLadderEditor: React.FC<Props> = ({
   disabled = false,
   className,
 }) => {
+  const useSeveralPatterns = () => {
+    const prizeFor = (pattern: string, lines?: number) => {
+      const found = stages.find((stage) => {
+        if (pattern === 'line') {
+          return (
+            stage.pattern === 'line' &&
+            normalizeLinesRequiredClient(stage.linesRequired) === (lines || 1)
+          );
+        }
+        return stage.pattern === pattern || (pattern === 'full_card' && stage.pattern === 'blackout');
+      });
+      return (found?.prize || '').trim();
+    };
+    onChange([
+      makeDefaultPrizeStage('line', prizeFor('line', 1), 1),
+      makeDefaultPrizeStage('four_corners', prizeFor('four_corners')),
+      makeDefaultPrizeStage('x', prizeFor('x')),
+      makeDefaultPrizeStage('full_card', prizeFor('full_card')),
+    ]);
+  };
+
   const updateAt = (index: number, patch: Partial<PatternPrizeStage>) => {
     const next = stages.map((s, i) => {
       if (i !== index) return s;
@@ -46,6 +69,11 @@ const HostPatternPrizeLadderEditor: React.FC<Props> = ({
       return merged;
     });
     onChange(next);
+  };
+
+  const applyPrizeIdea = (idea: string) => {
+    const emptyIndex = stages.findIndex((stage) => !(stage.prize || '').trim());
+    updateAt(emptyIndex >= 0 ? emptyIndex : 0, { prize: idea });
   };
 
   return (
@@ -132,6 +160,27 @@ const HostPatternPrizeLadderEditor: React.FC<Props> = ({
         >
           Add stage
         </button>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={disabled}
+          title="One line, four corners, an X, and a full card, all open in the same round"
+          onClick={useSeveralPatterns}
+        >
+          Several patterns
+        </button>
+        {PRIZE_IDEAS.map((idea) => (
+          <button
+            key={idea}
+            type="button"
+            className="btn-secondary"
+            disabled={disabled || stages.length === 0}
+            title="Fills the next empty prize"
+            onClick={() => applyPrizeIdea(idea)}
+          >
+            {idea}
+          </button>
+        ))}
         {stages.length >= 2 ? (
           <span className="host-prize-ladder__hint">
             {stages.length} stages open in parallel until claimed
