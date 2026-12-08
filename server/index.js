@@ -6430,6 +6430,11 @@ function emitBingoVerificationToHosts(io, room, roomId, verificationData) {
       }
     }
   });
+  const potentialName =
+    verificationData?.playerName != null ? String(verificationData.playerName).trim() : '';
+  if (potentialName) {
+    emitToHostAndDisplays(roomId, room, 'potential-winner', { playerName: potentialName });
+  }
   if (hostsFound === 0 && room.host) {
     const fallbackHostSocket = io.sockets.sockets.get(room.host);
     if (fallbackHostSocket) {

@@ -1504,6 +1504,8 @@ const PublicDisplay: React.FC = () => {
   const [playbackPaused, setPlaybackPaused] = useState<boolean>(false);
   const [totalPlayedCount, setTotalPlayedCount] = useState<number>(0);
   const [isVerificationPending, setIsVerificationPending] = useState<boolean>(false);
+  /** Who the host is checking. Queue head only — a later caller does not replace them. */
+  const [potentialWinnerName, setPotentialWinnerName] = useState('');
   const isVerificationPendingRef = useRef<boolean>(false);
   useEffect(() => {
     isVerificationPendingRef.current = isVerificationPending;
@@ -1854,6 +1856,10 @@ const PublicDisplay: React.FC = () => {
   const revealToastTimerRef = useRef<NodeJS.Timeout | null>(null);
   /** Continue-round celebration. Resume must not cancel this — that was the half-second flash. */
   const winnerCardDismissTimerRef = useRef<number | null>(null);
+  /** True while the winner card is on screen. A queued check waits behind it. */
+  const winnerCardVisibleRef = useRef(false);
+  /** Host is still confirming someone. Survives the winner card, cleared when the check ends. */
+  const verificationOpenRef = useRef(false);
   const clearScheduledWinnerCardDismiss = () => {
     if (winnerCardDismissTimerRef.current != null) {
       window.clearTimeout(winnerCardDismissTimerRef.current);
@@ -2658,7 +2664,20 @@ const PublicDisplay: React.FC = () => {
           }
 
           // Server is source of truth — never keep the verifying overlay after the queue clears.
-          setIsVerificationPending(!!payload.bingoVerificationPending);
+          verificationOpenRef.current = !!payload.bingoVerificationPending;
+          if (payload.bingoVerificationPending) {
+            const pendingName =
+              typeof payload.bingoVerificationPlayerName === 'string'
+                ? payload.bingoVerificationPlayerName.trim()
+                : '';
+            if (pendingName) setPotentialWinnerName(pendingName);
+            if (!winnerCardVisibleRef.current) setIsVerificationPending(true);
+          } else if (!winnerCardVisibleRef.current) {
+            setIsVerificationPending(false);
+            setPotentialWinnerName('');
+          } else {
+            setPotentialWinnerName('');
+          }
 
           const lw = payload.lastDisplayWinner;
           if (
@@ -3201,10 +3220,13 @@ const PublicDisplay: React.FC = () => {
         setRoundStartCountdownEndsAt(roundStartCountdownEndsAtFromPayload(data.roundStartCountdownEndsAt));
       }
       clearScheduledWinnerCardDismiss();
+      winnerCardVisibleRef.current = false;
+      verificationOpenRef.current = false;
       setWinnerCardModal(null);
       setShowWinnerBanner(false);
       setWinnerName('');
       setIsVerificationPending(false);
+      setPotentialWinnerName('');
       setShowNightBoard(false);
       setSponsorScreen((prev) => ({ ...prev, visible: false }));
       setRoomPhase('playing');
@@ -3368,15 +3390,24 @@ const PublicDisplay: React.FC = () => {
       console.log(`${data.playerName} called BINGO - awaiting verification`);
     });
 
+    newSocket.on('potential-winner', (data: any) => {
+      const name = typeof data?.playerName === 'string' ? data.playerName.trim() : '';
+      verificationOpenRef.current = true;
+      if (name) setPotentialWinnerName(name);
+      if (!winnerCardVisibleRef.current) setIsVerificationPending(true);
+    });
+
     newSocket.on('bingo-verification-cleared', () => {
+      verificationOpenRef.current = false;
       setIsVerificationPending(false);
+      setPotentialWinnerName('');
     });
 
     // Handle confirmed bingo wins (after host verification)
     newSocket.on('bingo-called', (data: any) => {
       // Only show winner if this is a verified/confirmed bingo
       if (data.verified && !data.awaitingVerification) {
-        setIsVerificationPending(false); // Clear verification pending state
+        setIsVerificationPending(false);
         setGameState(prev => ({ ...prev, winners: data.winners || prev.winners }));
         try {
           if (data.playerName) {
@@ -3393,6 +3424,7 @@ const PublicDisplay: React.FC = () => {
             if (hasWinningCard) {
               setShowWinnerBanner(false);
               setWinnerName('');
+              winnerCardVisibleRef.current = true;
               setWinnerCardModal({
                 playerName: String(data.playerName),
                 avatar: typeof data.avatar === 'string' ? data.avatar : '',
@@ -3415,7 +3447,9 @@ const PublicDisplay: React.FC = () => {
                 // this card — the room needs time to read the win before the board returns.
                 winnerCardDismissTimerRef.current = window.setTimeout(() => {
                   winnerCardDismissTimerRef.current = null;
+                  winnerCardVisibleRef.current = false;
                   setWinnerCardModal(null);
+                  if (verificationOpenRef.current) setIsVerificationPending(true);
                 }, 8000);
               }
             } else {
@@ -3471,6 +3505,7 @@ const PublicDisplay: React.FC = () => {
 
     newSocket.on('public-winner-dismissed', () => {
       clearScheduledWinnerCardDismiss();
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       setShowWinnerBanner(false);
       setWinnerName('');
@@ -3499,7 +3534,8 @@ const PublicDisplay: React.FC = () => {
         }
       }
       if (data?.clearWinnerOverlay) {
-        setWinnerCardModal(null);
+        winnerCardVisibleRef.current = false;
+      setWinnerCardModal(null);
         setShowWinnerBanner(false);
         setWinnerName('');
         setShowNightBoard(false);
@@ -3525,6 +3561,7 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('mix-finalized', (payload: any) => {
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       try {
         const names = Array.isArray(payload?.playlists) ? payload.playlists.map((p: any) => String(p?.name || '')) : [];
@@ -3544,6 +3581,7 @@ const PublicDisplay: React.FC = () => {
     });
 
     newSocket.on('game-session-ended', () => {
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       setGameState((prev) => ({
         ...prev,
@@ -3555,6 +3593,7 @@ const PublicDisplay: React.FC = () => {
 
     newSocket.on('game-ended', () => {
       setRoundStartCountdownEndsAt(null);
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       setShowNightBoard(false);
       setShowWinnerBanner(false);
@@ -3582,6 +3621,7 @@ const PublicDisplay: React.FC = () => {
       setRoundStartCountdownEndsAt(null);
       console.log('Game restarted:', data);
       clearScheduledWinnerCardDismiss();
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       if (data?.resetToSetup) setPatternPrizeLadder(null);
       // Night winners are session state. Only apply when the server sends them
@@ -3655,6 +3695,7 @@ const PublicDisplay: React.FC = () => {
     newSocket.on('next-round-reset', (data: any) => {
       console.log('Next round reset (public display):', data);
       clearScheduledWinnerCardDismiss();
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       setShowNightBoard(false);
       setPatternPrizeLadder(null);
@@ -3701,6 +3742,7 @@ const PublicDisplay: React.FC = () => {
 
     newSocket.on('game-reset', () => {
       setRoundStartCountdownEndsAt(null);
+      winnerCardVisibleRef.current = false;
       setWinnerCardModal(null);
       setGameState({
         isPlaying: false,
@@ -6658,12 +6700,11 @@ const PublicDisplay: React.FC = () => {
           >
             <div
               style={{
-                maxWidth: 'min(96cqw, 920px)',
+                maxWidth: 'min(96cqw, 1100px)',
                 textAlign: 'center',
                 fontWeight: 900,
                 letterSpacing: '0.04em',
-                lineHeight: 1.25,
-                fontSize: 'clamp(1.65rem, min(4.8cqmin, 3.8cqh), 3.35rem)',
+                lineHeight: 1.15,
                 color: '#f4fffb',
                 textShadow: '0 4px 28px rgba(0,0,0,0.65), 0 0 48px rgba(0,255,190,0.35)',
                 padding: 'clamp(28px, 5cqmin, 52px) clamp(24px, 5cqmin, 56px)',
@@ -6674,7 +6715,46 @@ const PublicDisplay: React.FC = () => {
                   '0 24px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08) inset, 0 0 72px rgba(0,255,170,0.22)',
               }}
             >
-              Bingo called, confirming now... please wait!
+              {potentialWinnerName ? (
+                <>
+                  <div
+                    style={{
+                      fontSize: 'clamp(1.1rem, min(2.4cqmin, 2.2cqh), 1.8rem)',
+                      letterSpacing: '0.16em',
+                      textTransform: 'uppercase',
+                      color: '#f5d061',
+                      marginBottom: '0.35em',
+                    }}
+                  >
+                    Potential winner
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 'clamp(2.4rem, min(7cqmin, 6cqh), 5.5rem)',
+                      lineHeight: 1.05,
+                      overflowWrap: 'break-word',
+                    }}
+                  >
+                    {potentialWinnerName}
+                  </div>
+                  <div
+                    style={{
+                      marginTop: '0.45em',
+                      fontSize: 'clamp(1.15rem, min(2.6cqmin, 2.4cqh), 2rem)',
+                      fontWeight: 800,
+                      letterSpacing: '0.08em',
+                      textTransform: 'uppercase',
+                      opacity: 0.88,
+                    }}
+                  >
+                    Confirming now
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: 'clamp(1.65rem, min(4.8cqmin, 3.8cqh), 3.35rem)', lineHeight: 1.25 }}>
+                  Bingo called, confirming now... please wait!
+                </div>
+              )}
             </div>
           </motion.div>
         )}
