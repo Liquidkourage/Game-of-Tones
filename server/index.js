@@ -87,6 +87,8 @@ const {
   ladderForClient,
   defaultStageLabel,
   ladderFromLegacyRoom,
+  stampLadderCustomShape,
+  roomKeepsOwnShape,
 } = require('./game/patternPrizeLadder');
 const {
   applyBingoApprovalAwards,
@@ -8061,20 +8063,32 @@ io.on('connection', (socket) => {
       const incomingLadder = normalizePatternPrizeLadder(incomingPrizeLadder);
       if (incomingLadder && incomingLadder.length >= 2) {
         // Prep / between-rounds: configure parallel stages (claims cleared).
-        room.patternPrizeLadder = cloneLadderForNewRound(incomingLadder, { newIds: false });
-        const first = room.patternPrizeLadder[0];
-        room.pattern = canonicalHostBingoPattern(first.pattern || 'line');
-        room.linesRequired =
-          room.pattern === 'line'
-            ? normalizeLinesRequiredSrv(first.linesRequired)
-            : 1;
-        room.customPattern = undefined;
-        room.patternComposite = undefined;
-        room.customPatternName = '';
-        room.customPatternReverse = false;
-        room.customPatternAllowRotation = false;
-        room.customPatternAllowMirror = false;
-        room.customPatternAnywhere = false;
+        // A round shape such as Diamond stays claimable; the ladder does not erase it.
+        const keepShape = roomKeepsOwnShape(room);
+        const seeded = cloneLadderForNewRound(incomingLadder, { newIds: false });
+        room.patternPrizeLadder = stampLadderCustomShape(seeded, {
+          customPattern: room.customPattern,
+          customPatternName: room.customPatternName,
+          customPatternReverse: room.customPatternReverse,
+          customPatternAllowRotation: room.customPatternAllowRotation,
+          customPatternAllowMirror: room.customPatternAllowMirror,
+          customPatternAnywhere: room.customPatternAnywhere,
+        });
+        if (!keepShape) {
+          const first = room.patternPrizeLadder[0];
+          room.pattern = canonicalHostBingoPattern(first.pattern || 'line');
+          room.linesRequired =
+            room.pattern === 'line'
+              ? normalizeLinesRequiredSrv(first.linesRequired)
+              : 1;
+          room.customPattern = undefined;
+          room.patternComposite = undefined;
+          room.customPatternName = '';
+          room.customPatternReverse = false;
+          room.customPatternAllowRotation = false;
+          room.customPatternAllowMirror = false;
+          room.customPatternAnywhere = false;
+        }
         io.to(roomId).emit('pattern-updated', patternMetaForClient(room));
         routineServerLog(
           `🎯 Prize ladder set (${room.patternPrizeLadder.length} stages) for room ${roomId}`,
@@ -10302,13 +10316,24 @@ io.on('connection', (socket) => {
             { newIds: false },
           );
           if (seeded && seeded.length >= 2) {
-            room.patternPrizeLadder = seeded;
-            // Chrome pattern = first unclaimed stage for legacy UI.
-            const first = seeded[0];
-            if (first?.pattern) {
-              room.pattern = canonicalHostBingoPattern(first.pattern);
-              if (room.pattern === 'line') {
-                room.linesRequired = normalizeLinesRequiredSrv(first.linesRequired);
+            const keepShape = roomKeepsOwnShape(room);
+            room.patternPrizeLadder = stampLadderCustomShape(seeded, {
+              customPattern: room.customPattern,
+              customPatternName: room.customPatternName,
+              customPatternReverse: room.customPatternReverse,
+              customPatternAllowRotation: room.customPatternAllowRotation,
+              customPatternAllowMirror: room.customPatternAllowMirror,
+              customPatternAnywhere: room.customPatternAnywhere,
+            });
+            // Line ladders still use the first stage as the room pattern.
+            // A painted shape (Diamond) stays the room pattern so it can be claimed too.
+            if (!keepShape) {
+              const first = room.patternPrizeLadder[0];
+              if (first?.pattern) {
+                room.pattern = canonicalHostBingoPattern(first.pattern);
+                if (room.pattern === 'line') {
+                  room.linesRequired = normalizeLinesRequiredSrv(first.linesRequired);
+                }
               }
             }
           } else {

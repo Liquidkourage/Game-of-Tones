@@ -11,6 +11,7 @@ const {
 } = require('./validateBingo');
 const { FREE_SPACE_SONG_ID } = require('./markedSquare');
 const { makeGridCard, markPositions, roomWithCalls, allPlayableSongIds } = require('./testHelpers');
+const { stampLadderCustomShape } = require('./patternPrizeLadder');
 
 function callIdsForPositions(card, positions) {
   const set = new Set(positions);
@@ -296,5 +297,55 @@ describe('pattern prize ladder — parallel stages', () => {
     const result = matchOpenPrizeLadderStages(card, room);
     assert.equal(result.valid, false);
     assert.equal(result.matchedStages.length, 0);
+  });
+
+  it('a finished diamond still wins when the ladder is extra line prizes', () => {
+    const card = makeGridCard();
+    const diamond = ['0-2', '1-1', '1-3', '2-0', '2-4', '3-1', '3-3', '4-2'];
+    markPositions(card, diamond);
+    const called = callIdsForPositions(card, diamond);
+    const room = ladderRoom(
+      [
+        { id: 's1', pattern: 'line', linesRequired: 1, prize: 'One line' },
+        { id: 's2', pattern: 'line', linesRequired: 2, prize: 'Two lines' },
+      ],
+      called,
+      {
+        pattern: 'custom',
+        customPattern: new Set(diamond),
+        customPatternName: 'Diamond',
+      },
+    );
+    const result = validateBingoForPattern(card, room);
+    assert.equal(result.valid, true);
+    assert.equal(result.reason, 'Diamond complete!');
+    assert.deepEqual(result.matchedStages, []);
+    assert.equal(result.roundPatternAward, true);
+  });
+
+  it('copies the round diamond onto a custom prize stage that was saved without squares', () => {
+    const diamond = ['0-2', '1-1', '1-3', '2-0', '2-4', '3-1', '3-3', '4-2'];
+    const stamped = stampLadderCustomShape(
+      [
+        { id: 's1', pattern: 'custom', prize: 'Diamond prize', label: 'Custom pattern' },
+        { id: 's2', pattern: 'line', linesRequired: 1, prize: 'Line' },
+      ],
+      {
+        customPattern: new Set(diamond),
+        customPatternName: 'Diamond',
+      },
+    );
+    assert.deepEqual(stamped[0].customMask, diamond);
+    assert.equal(stamped[0].label, 'Diamond');
+    assert.equal(stamped[1].pattern, 'line');
+
+    const card = makeGridCard();
+    markPositions(card, diamond);
+    const called = callIdsForPositions(card, diamond);
+    const room = ladderRoom(stamped, called, { pattern: 'line', linesRequired: 1 });
+    const result = validateBingoForPattern(card, room);
+    assert.equal(result.valid, true);
+    assert.equal(result.matchedStages.length, 1);
+    assert.equal(result.matchedStages[0].id, 's1');
   });
 });

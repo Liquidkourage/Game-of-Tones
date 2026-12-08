@@ -982,9 +982,35 @@ function validateBingoForPatternCore(card, room) {
 /**
  * Room bingo validation: parallel prize ladder when configured (≥2 stages), else single pattern.
  */
+function ladderIncludesCustomStage(ladder) {
+  return (Array.isArray(ladder) ? ladder : []).some(
+    (stage) => stage && canonicalStagePattern(stage.pattern) === 'custom',
+  );
+}
+
 function validateBingoForPattern(card, room) {
   if (ladderIsActive(room)) {
-    return matchOpenPrizeLadderStages(card, room);
+    const ladderResult = matchOpenPrizeLadderStages(card, room);
+    if (ladderResult.valid) return ladderResult;
+    // The round's own painted shape (Diamond) is still a win when the ladder
+    // is extra prizes and does not already have that custom stage.
+    const pattern = room?.pattern;
+    const shapeBesideLadder =
+      (pattern === 'custom' || pattern === 'composite') &&
+      !(pattern === 'custom' && ladderIncludesCustomStage(room.patternPrizeLadder));
+    if (shapeBesideLadder) {
+      const patternResult = validateBingoForPatternCore(card, room);
+      if (patternResult?.valid) {
+        const name = sanitizeCustomPatternNameSrv(room.customPatternName);
+        return {
+          ...patternResult,
+          matchedStages: [],
+          roundPatternAward: true,
+          reason: name ? `${name} complete!` : patternResult.reason,
+        };
+      }
+    }
+    return ladderResult;
   }
   return validateBingoForPatternCore(card, room);
 }

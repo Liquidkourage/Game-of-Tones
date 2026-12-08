@@ -393,6 +393,22 @@ function patternFieldsFromServerPayload(
   };
 }
 
+function ladderSyncKey(ladder: unknown): string {
+  if (!Array.isArray(ladder)) return '';
+  return ladder
+    .map((stage) => {
+      const row = stage as {
+        id?: string;
+        pattern?: string;
+        claimedBy?: { playerName?: string };
+        customMask?: unknown[];
+      };
+      const mask = Array.isArray(row?.customMask) ? row.customMask.length : 0;
+      return `${row?.id || ''}:${row?.pattern || ''}:${row?.claimedBy?.playerName || ''}:${mask}`;
+    })
+    .join('|');
+}
+
 function formatPlayerRoundDate(iso: string | null | undefined): string {
   if (!iso) return 'Unknown date';
   try {
@@ -1351,7 +1367,9 @@ const PlayerView: React.FC = () => {
                   patternFields.customMatchAllowRotation === !!prev.customMatchAllowRotation &&
                   patternFields.customMatchAllowMirror === !!prev.customMatchAllowMirror &&
                   patternFields.customMatchAnywhere === !!prev.customMatchAnywhere &&
-                  patternFields.customPatternName === prev.customPatternName))
+                  patternFields.customPatternName === prev.customPatternName &&
+                  ladderSyncKey(patternFields.patternPrizeLadder) ===
+                    ladderSyncKey(prev.patternPrizeLadder)))
             ) {
               return prev;
             }
@@ -1560,6 +1578,9 @@ const PlayerView: React.FC = () => {
 
     // Handle confirmed bingo wins
     newSocket.on('bingo-called', (data: any) => {
+      if (Array.isArray(data?.patternPrizeLadder) && data.patternPrizeLadder.length >= 2) {
+        setGameState((prev) => ({ ...prev, patternPrizeLadder: data.patternPrizeLadder }));
+      }
       // Only celebrate if this is a verified/confirmed bingo
       if (data.verified && !data.awaitingVerification) {
         // Check if this is someone else's verified bingo
@@ -2511,15 +2532,26 @@ const PlayerView: React.FC = () => {
   const checkVisualPattern = (card: BingoCard, stage?: PatternPrizeStage): boolean => {
     if (!stage && ladderIsActiveClient(gameState.patternPrizeLadder)) {
       const open = openPrizeStages(gameState.patternPrizeLadder);
-      if (open.length === 0) return false;
-      return open.some((openStage) => checkVisualPattern(card, openStage));
+      if (open.some((openStage) => checkVisualPattern(card, openStage))) return true;
+      const ladderHasCustom = (gameState.patternPrizeLadder || []).some(
+        (openStage) => openStage && canonicalStagePattern(openStage.pattern) === 'custom',
+      );
+      const shapeBesideLadder =
+        (gameState.pattern === 'custom' || gameState.pattern === 'composite') && !ladderHasCustom;
+      if (!shapeBesideLadder) return false;
     }
     const pattern = stage ? canonicalStagePattern(stage.pattern) : gameState.pattern;
     const linesNeed = stage
       ? normalizeLinesRequired(stage.linesRequired ?? 1)
       : normalizeLinesRequired(gameState.linesRequired ?? 1);
-    const customPositions = stage ? stageMaskPositions(stage.customMask) : gameState.customPattern;
-    const customOpts = stage
+    const stageMask = stage ? stageMaskPositions(stage.customMask) : [];
+    const borrowRoomShape = !!stage && pattern === 'custom' && stageMask.length === 0;
+    const customPositions = stage
+      ? borrowRoomShape
+        ? gameState.customPattern
+        : stageMask
+      : gameState.customPattern;
+    const customOpts = stage && !borrowRoomShape
       ? {
           matchReverse: !!stage.customMatchReverse,
           matchAllowRotation: !!stage.customMatchAllowRotation,
@@ -2631,7 +2663,16 @@ const PlayerView: React.FC = () => {
   const isPatternSquare = (position: string): boolean => {
     const openStages = openPrizeStages(gameState.patternPrizeLadder);
     if (openStages.length > 0) {
-      return openStages.some((stage) => prizeStageHighlightsPosition(position, stage));
+      if (openStages.some((stage) => prizeStageHighlightsPosition(position, stage))) return true;
+      if (gameState.pattern === 'custom' && gameState.customPattern?.length) {
+        return customMaskHighlightPositions(gameState.customPattern, {
+          matchReverse: gameState.customMatchReverse,
+          matchAllowRotation: gameState.customMatchAllowRotation,
+          matchAllowMirror: gameState.customMatchAllowMirror,
+          matchAnywhere: gameState.customMatchAnywhere,
+        }).includes(position);
+      }
+      return false;
     }
     const pattern = gameState.pattern;
 
@@ -2713,6 +2754,9 @@ const PlayerView: React.FC = () => {
     composite: 'Combo pattern',
   };
   const ladderActive = ladderIsActiveClient(gameState.patternPrizeLadder);
+  const showRoundPatternHint =
+    !!gameState.pattern &&
+    (!ladderActive || gameState.pattern === 'custom' || gameState.pattern === 'composite');
   const currentPatternLabel = patternLabelMap[gameState.pattern] || 'Pattern live';
 
   const renderBingoCard = () => {
@@ -2935,22 +2979,25 @@ const PlayerView: React.FC = () => {
           transition={{ duration: 0.35 }}
         >
           {bingoCard && gameState.pattern ? (
-            ladderActive ? (
-              <PrizeLadderStrip stages={gameState.patternPrizeLadder} variant="player" />
-            ) : (
-              <PlayerPatternHint
-                pattern={gameState.pattern}
-                linesRequired={gameState.linesRequired}
-                customPattern={gameState.customPattern}
-                customMatchReverse={gameState.customMatchReverse}
-                customMatchAllowRotation={gameState.customMatchAllowRotation}
-                customMatchAllowMirror={gameState.customMatchAllowMirror}
-                customMatchAnywhere={gameState.customMatchAnywhere}
-                customPatternName={gameState.customPatternName}
-                patternComposite={gameState.patternComposite}
-                card={bingoCard}
-              />
-            )
+            <>
+              {showRoundPatternHint ? (
+                <PlayerPatternHint
+                  pattern={gameState.pattern}
+                  linesRequired={gameState.linesRequired}
+                  customPattern={gameState.customPattern}
+                  customMatchReverse={gameState.customMatchReverse}
+                  customMatchAllowRotation={gameState.customMatchAllowRotation}
+                  customMatchAllowMirror={gameState.customMatchAllowMirror}
+                  customMatchAnywhere={gameState.customMatchAnywhere}
+                  customPatternName={gameState.customPatternName}
+                  patternComposite={gameState.patternComposite}
+                  card={bingoCard}
+                />
+              ) : null}
+              {ladderActive ? (
+                <PrizeLadderStrip stages={gameState.patternPrizeLadder} variant="player" />
+              ) : null}
+            </>
           ) : null}
           <div className="bingo-section-measure">
             {showMultiCardChrome ? (
@@ -3309,21 +3356,24 @@ const PlayerView: React.FC = () => {
                     </div>
                   </div>
                   {gameState.pattern ? (
-                    ladderActive ? (
-                      <PrizeLadderStrip stages={gameState.patternPrizeLadder} variant="player" />
-                    ) : (
-                      <PlayerPatternHint
-                        pattern={gameState.pattern}
-                        linesRequired={gameState.linesRequired}
-                        customPattern={gameState.customPattern}
-                        customMatchReverse={gameState.customMatchReverse}
-                        customMatchAllowRotation={gameState.customMatchAllowRotation}
-                        customMatchAllowMirror={gameState.customMatchAllowMirror}
-                        customMatchAnywhere={gameState.customMatchAnywhere}
-                        customPatternName={gameState.customPatternName}
-                        patternComposite={gameState.patternComposite}
-                      />
-                    )
+                    <>
+                      {showRoundPatternHint ? (
+                        <PlayerPatternHint
+                          pattern={gameState.pattern}
+                          linesRequired={gameState.linesRequired}
+                          customPattern={gameState.customPattern}
+                          customMatchReverse={gameState.customMatchReverse}
+                          customMatchAllowRotation={gameState.customMatchAllowRotation}
+                          customMatchAllowMirror={gameState.customMatchAllowMirror}
+                          customMatchAnywhere={gameState.customMatchAnywhere}
+                          customPatternName={gameState.customPatternName}
+                          patternComposite={gameState.patternComposite}
+                        />
+                      ) : null}
+                      {ladderActive ? (
+                        <PrizeLadderStrip stages={gameState.patternPrizeLadder} variant="player" />
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
 

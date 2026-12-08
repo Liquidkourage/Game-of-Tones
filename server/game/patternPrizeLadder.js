@@ -204,6 +204,76 @@ function cloneLadderForNewRound(ladder, { newIds = false } = {}) {
   });
 }
 
+function maskPositions(raw) {
+  if (!raw) return [];
+  const list = raw instanceof Set ? Array.from(raw) : raw;
+  if (!Array.isArray(list) || list.length === 0) return [];
+  if (typeof list[0] === 'string') {
+    return list.map((p) => String(p)).filter((p) => /^[0-4]-[0-4]$/.test(p));
+  }
+  const out = [];
+  for (let r = 0; r < list.length; r++) {
+    const row = list[r];
+    if (!Array.isArray(row)) continue;
+    for (let c = 0; c < row.length; c++) {
+      if (row[c]) out.push(`${r}-${c}`);
+    }
+  }
+  return out;
+}
+
+function shapeFlag(shape, matchKey, roomKey) {
+  if (!shape || typeof shape !== 'object') return undefined;
+  if (shape[matchKey] != null) return !!shape[matchKey];
+  if (shape[roomKey] != null) return !!shape[roomKey];
+  return undefined;
+}
+
+/**
+ * Custom ladder stages are often saved without the painted shape (the prize editor
+ * only offers lines and built-in shapes). Copy the round's shape onto those stages
+ * so a named pattern like Diamond is actually claimable.
+ */
+function stampLadderCustomShape(ladder, shape) {
+  if (!Array.isArray(ladder) || !shape) return ladder;
+  const positions = maskPositions(shape.customMask || shape.customPattern);
+  const name = sanitizeLabel(shape.customPatternName);
+  const reverse = shapeFlag(shape, 'customMatchReverse', 'customPatternReverse');
+  const rotation = shapeFlag(shape, 'customMatchAllowRotation', 'customPatternAllowRotation');
+  const mirror = shapeFlag(shape, 'customMatchAllowMirror', 'customPatternAllowMirror');
+  const anywhere = shapeFlag(shape, 'customMatchAnywhere', 'customPatternAnywhere');
+  if (!positions.length && !name && reverse == null && rotation == null && mirror == null && anywhere == null) {
+    return ladder;
+  }
+  return ladder.map((stage) => {
+    if (!stage || canonicalStagePattern(stage.pattern) !== 'custom') return stage;
+    const next = { ...stage };
+    if (!maskPositions(next.customMask).length && positions.length) next.customMask = positions;
+    if (!next.customPatternName && name) next.customPatternName = name;
+    if (next.customMatchReverse == null && reverse != null) next.customMatchReverse = reverse;
+    if (next.customMatchAllowRotation == null && rotation != null) next.customMatchAllowRotation = rotation;
+    if (next.customMatchAllowMirror == null && mirror != null) next.customMatchAllowMirror = mirror;
+    if (next.customMatchAnywhere == null && anywhere != null) next.customMatchAnywhere = anywhere;
+    const generic = !next.label || next.label === 'Custom pattern';
+    if (generic) {
+      const labeled = defaultStageLabel({ ...next, label: '' });
+      if (labeled) next.label = labeled;
+    }
+    return next;
+  });
+}
+
+/** True when this round has its own shape that a ladder must not erase. */
+function roomKeepsOwnShape(room) {
+  if (!room) return false;
+  if (room.pattern === 'custom') {
+    const n = maskPositions(room.customPattern).length;
+    if (n > 0) return true;
+  }
+  if (room.pattern === 'composite' && room.patternComposite) return true;
+  return false;
+}
+
 function ladderForClient(ladder) {
   const normalized = normalizePatternPrizeLadder(ladder);
   if (!normalized) return null;
@@ -239,4 +309,7 @@ module.exports = {
   ladderFromLegacyRoom,
   cloneLadderForNewRound,
   ladderForClient,
+  maskPositions,
+  stampLadderCustomShape,
+  roomKeepsOwnShape,
 };
