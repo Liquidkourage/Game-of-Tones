@@ -330,7 +330,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
           <span className="host-settings-cockpit__label">This round</span>
           <label
             className="host-settings-cockpit__toggle"
-            title="Each player can take one prize this round. They can win again next round, unless Once a night is also on."
+            title="One official call per player this round. That call still awards every prize the card just finished. A later call does not pause the game. They can win again next round, unless Once a night is also on."
           >
             <input
               type="checkbox"

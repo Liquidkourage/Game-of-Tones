@@ -16,30 +16,6 @@ function sanitizeRoundNameText(raw) {
   return String(raw).trim().slice(0, 80);
 }
 
-/**
- * When a card finishes more than one open prize at once, keep the last one in the
- * host's list (usually the bigger prize) and leave the earlier prizes for someone else.
- */
-function keepSingleMatchedStage(ladder, matchedStages) {
-  if (!Array.isArray(matchedStages) || matchedStages.length <= 1) {
-    return Array.isArray(matchedStages) ? matchedStages : [];
-  }
-  const indexOf = new Map();
-  (Array.isArray(ladder) ? ladder : []).forEach((stage, index) => {
-    if (stage && stage.id) indexOf.set(String(stage.id), index);
-  });
-  let best = matchedStages[0];
-  let bestAt = indexOf.has(String(best.id)) ? indexOf.get(String(best.id)) : -1;
-  for (const stage of matchedStages) {
-    const at = indexOf.has(String(stage?.id)) ? indexOf.get(String(stage.id)) : -1;
-    if (at > bestAt) {
-      best = stage;
-      bestAt = at;
-    }
-  }
-  return [best];
-}
-
 function markCardDisqualifiedStages(card, stageIds) {
   if (!card || !Array.isArray(stageIds) || stageIds.length === 0) return;
   if (!Array.isArray(card.disqualifiedStageIds)) card.disqualifiedStageIds = [];
@@ -184,6 +160,5 @@ function applyBingoApprovalAwards(room, opts) {
 module.exports = {
   applyBingoApprovalAwards,
   markCardDisqualifiedStages,
-  keepSingleMatchedStage,
   sanitizeRoundNameText,
 };

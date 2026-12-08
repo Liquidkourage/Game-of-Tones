@@ -93,7 +93,6 @@ const {
 const {
   applyBingoApprovalAwards,
   markCardDisqualifiedStages,
-  keepSingleMatchedStage,
 } = require('./game/applyPrizeLadderApproval');
 const callState = require('./game/callState');
 
@@ -8737,21 +8736,7 @@ io.on('connection', (socket) => {
     const claimCard = hasClientMarks
       ? cardWithClientMarks(bingoCard, claimMarkedPositions)
       : bingoCard;
-    let validationResult = validateBingoForPattern(claimCard, room);
-    if (
-      oneWinPerRoundForRoom(room) &&
-      Array.isArray(validationResult?.matchedStages) &&
-      validationResult.matchedStages.length > 1
-    ) {
-      const [only] = keepSingleMatchedStage(room.patternPrizeLadder, validationResult.matchedStages);
-      const positions = Array.isArray(only?.winningPositions) ? only.winningPositions : validationResult.winningPositions;
-      validationResult = {
-        ...validationResult,
-        matchedStages: only ? [only] : [],
-        winningPositions: positions,
-        reason: only?.label ? `Prize stage complete: ${only.label}` : validationResult.reason,
-      };
-    }
+    const validationResult = validateBingoForPattern(claimCard, room);
 
     const hybridMode = !!room.hybridInPersonPlusOnline;
     const isRemotePlayer = hybridMode && player.inPerson === false;

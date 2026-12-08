@@ -39,8 +39,9 @@ export type HostPreferencesV1 = {
    */
   bingoWinPolicy: BingoWinPolicy;
   /**
-   * Separate from bingoWinPolicy. When true, each player can take one official prize
-   * in the current round. The next round clears it, unless the night policy is one_win.
+   * Separate from bingoWinPolicy. When true, each player gets one official call per round.
+   * That call still awards every prize the card just finished. A later call does not pause.
+   * The next round clears it, unless the night policy is one_win.
    */
   oneWinPerRound: boolean;
   /** Host UI layout preset (Game + other tabs). Default classic = full chrome. */
