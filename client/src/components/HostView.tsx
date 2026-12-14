@@ -10790,7 +10790,7 @@ const HostView: React.FC = () => {
       roomId,
       roundName: r.name || `Round ${idx + 1}`,
       prize: typeof r.prize === 'string' ? r.prize.trim() : '',
-      playlistNames: (r.playlistNames || []).slice(0, 5),
+      playlistNames: (r.playlistNames || []).slice(0, 12),
       patternPrizeLadder: ladderIsActiveClient(r.patternPrizeLadder) ? r.patternPrizeLadder : null,
     });
   }, [socket, roomId]);

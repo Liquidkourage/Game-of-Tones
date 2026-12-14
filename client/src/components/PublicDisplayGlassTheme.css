@@ -546,7 +546,7 @@
   filter: saturate(1.4) hue-rotate(15deg);
 }
 
-/* Compact letter-reveal chip — sits beside the TEMPO header lockup */
+/* Compact letter-reveal chip — upper right, just under the venue header. */
 /* No `.App` prefix and no --pd-* vars: this toast is portaled to document.body,
    outside the app root where the glass-theme scope (and its variables) live. */
 .public-display-reveal-toast {

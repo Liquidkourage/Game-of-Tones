@@ -6608,6 +6608,12 @@ button.conn-chip.conn-chip-compact {
   white-space: nowrap;
 }
 
+.player-container--v2 .bingo-card-playlist-title--blend {
+  white-space: normal;
+  text-overflow: unset;
+  overflow: visible;
+}
+
 .player-container--v2 .bingo-card-grid,
 .player-container--v2 .bingo-card-grid--placeholder {
   display: grid !important;

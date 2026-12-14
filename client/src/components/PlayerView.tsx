@@ -2797,7 +2797,10 @@ const PlayerView: React.FC = () => {
       return (
         <div className="bingo-card bingo-card--empty bingo-card--fit-ready" aria-busy="true">
           {singleOneBy75Playlist ? (
-            <div className="bingo-card-playlist-title" title={singleOneBy75Playlist}>
+            <div
+              className={`bingo-card-playlist-title${oneBy75PlaylistNames.length > 1 ? ' bingo-card-playlist-title--blend' : ''}`}
+              title={singleOneBy75Playlist}
+            >
               {singleOneBy75Playlist}
             </div>
           ) : null}
@@ -2820,7 +2823,10 @@ const PlayerView: React.FC = () => {
         aria-busy={!cardTextFitReady}
       >
         {singleOneBy75Playlist ? (
-          <div className="bingo-card-playlist-title" title={singleOneBy75Playlist}>
+          <div
+            className={`bingo-card-playlist-title${oneBy75PlaylistNames.length > 1 ? ' bingo-card-playlist-title--blend' : ''}`}
+            title={singleOneBy75Playlist}
+          >
             {singleOneBy75Playlist}
           </div>
         ) : null}

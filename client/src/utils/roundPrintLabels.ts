@@ -63,13 +63,13 @@ export function playlistDisplayParts(
   return isPoolSize ? { title, poolSize: 75 } : { title };
 }
 
-/** 5×15 column labels or 1×75 single title — omit for other playlist counts. */
+/** 5×15 column labels, or a one-list title (one name, or every blend name joined). */
 export function printablePlaylistLabelsFromNames(names: string[]): {
   columnLabels?: string[];
   singlePlaylistTitle?: string;
 } {
   const stems = names.map(stemPlaylistDisplayName).filter((s) => s.length > 0);
   if (stems.length === 5) return { columnLabels: stems };
-  if (stems.length === 1) return { singlePlaylistTitle: stems[0] };
+  if (stems.length >= 1) return { singlePlaylistTitle: stems.join(' · ') };
   return {};
 }

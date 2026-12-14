@@ -4339,7 +4339,7 @@ function sanitizeRoundNameText(raw) {
 
 function sanitizeRoundPlaylistNames(raw) {
   if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 5).map((name) =>
+  return raw.slice(0, 12).map((name) =>
     typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 120) : '',
   );
 }
@@ -4441,7 +4441,7 @@ function clearStaleFiveByFifteenIfDeckMoved(room) {
   room.fiveByFifteenPlaylistNames = null;
   room.fiveByFifteenMeta = null;
   const current = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames);
-  if (playlistNamesEqualIgnoreOrder(current, staleNames) || current.filter((name) => name.trim()).length !== 1) {
+  if (playlistNamesEqualIgnoreOrder(current, staleNames)) {
     const title = oneBy75HeaderName({ ...room, currentRoundPlaylistNames: [] });
     room.currentRoundPlaylistNames = title ? [title] : [];
   }
@@ -11059,11 +11059,15 @@ io.on('connection', (socket) => {
           const existing = sanitizeRoundPlaylistNames(room.currentRoundPlaylistNames).filter((name) =>
             String(name || '').trim(),
           );
-          const title =
-            existing.length === 1
-              ? existing[0]
-              : oneBy75HeaderName({ ...room, currentRoundPlaylistNames: [] });
-          if (title) room.currentRoundPlaylistNames = [title];
+          // A blended one-list round keeps every playlist title. A single-playlist
+          // round still uses one title so the venue bar does not go blank.
+          if (!(existing.length > 1 && room.poolLayout !== 'columns')) {
+            const title =
+              existing.length === 1
+                ? existing[0]
+                : oneBy75HeaderName({ ...room, currentRoundPlaylistNames: [] });
+            if (title) room.currentRoundPlaylistNames = [title];
+          }
         }
         clearProjectorWinnerOverlays(room, roomId);
 
@@ -12630,6 +12634,22 @@ function showDeckFromFinalizedOrder(room, deckSource) {
 }
 
 function playlistNamesForOneBy75Emit(room) {
+  if (room?.poolLayout === 'columns') {
+    const title = oneBy75HeaderName(room);
+    return title ? [title] : [];
+  }
+  const current = sanitizeRoundPlaylistNames(room?.currentRoundPlaylistNames).filter((name) =>
+    String(name || '').trim(),
+  );
+  if (current.length > 1) return current;
+  const lists = Array.isArray(room?.finalizedPlaylists) ? room.finalizedPlaylists : room?.playlists;
+  if (Array.isArray(lists) && lists.length > 1) {
+    const names = lists
+      .map((playlist) => (playlist && typeof playlist.name === 'string' ? playlist.name.trim() : ''))
+      .filter(Boolean)
+      .slice(0, 12);
+    if (names.length > 1) return names;
+  }
   const title = oneBy75HeaderName(room);
   return title ? [title] : [];
 }

@@ -2254,7 +2254,7 @@ const PublicDisplay: React.FC = () => {
      *  round-display-meta may force-apply (server already keeps live-play names locked to columns). */
     const applyPlaylistNamesFromDisplayMeta = (names: unknown, opts?: { force?: boolean }) => {
       if (!Array.isArray(names)) return;
-      const sliced = names.slice(0, 5).map((name) => String(name ?? ''));
+      const sliced = names.slice(0, 12).map((name) => String(name ?? ''));
       const trimmed = sliced.filter((name) => name.trim()).length;
       if (!trimmed) return;
       // A single title is the 1×75 bar. Don't let leftover 5×15 columns block it.
@@ -2822,11 +2822,12 @@ const PublicDisplay: React.FC = () => {
           }
         }
 
-        if (nameN === 1 && Array.isArray(data?.names)) {
-          setPlaylistNames(data.names.map((name: unknown) => String(name ?? '')));
-        } else if (nameN !== 5) {
-          setPlaylistNames((prev) =>
-            prev.filter((label) => String(label || '').trim()).length === 1 ? prev : prev,
+        if (nameN >= 1 && Array.isArray(data?.names)) {
+          setPlaylistNames(
+            data.names
+              .slice(0, 12)
+              .map((name: unknown) => String(name ?? ''))
+              .filter((name: string) => name.trim()),
           );
         }
       }
@@ -5199,18 +5200,51 @@ const PublicDisplay: React.FC = () => {
     const slotCount =
       layoutMode === '5x15' ? 5 : Math.min(5, Math.max(1, nonEmpty.length));
     const singleOneBy75 = layoutMode === '1x75' && slotCount === 1;
+    const idleHeaderChipStyle = {
+      backgroundColor: 'rgba(139,92,246,0.14)',
+      border: '2px solid rgba(139,92,246,0.3)',
+      boxShadow: '0 2px 12px rgba(0,0,0,0.28), inset 0 -3px 0 rgba(0,255,136,0.45)',
+    };
+    if (layoutMode === '1x75' && nonEmpty.length > 1) {
+      return (
+        <div
+          className="call-columns-header call-columns-header--blend"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: 6,
+            justifyContent: 'center',
+            alignItems: 'center',
+          }}
+        >
+          {nonEmpty.map((name, i) => (
+            <motion.div
+              key={`blend-title-${i}`}
+              className="call-col-title"
+              style={{
+                flex: '1 1 160px',
+                maxWidth: '100%',
+                textAlign: 'center',
+                borderRadius: 10,
+              }}
+              initial={false}
+              animate={idleHeaderChipStyle}
+              transition={{ duration: 0.25 }}
+            >
+              <div className="call-playlist-name">
+                <span style={{ color: '#ffffff' }}>{name.toLocaleUpperCase()}</span>
+              </div>
+            </motion.div>
+          ))}
+        </div>
+      );
+    }
     /** Round mix (one playlist) still uses five carousel columns — title spans the full width. */
     const spanPlaylistTitleFullWidth =
       singleOneBy75 || (layoutMode === '5x15' && nonEmpty.length === 1);
     const labels =
       layoutMode === '5x15' ? cleaned : singleOneBy75 ? [nonEmpty[0]] : nonEmpty.slice(0, slotCount);
     const playlistTitle = spanPlaylistTitleFullWidth ? nonEmpty[0] : '';
-
-    const idleHeaderChipStyle = {
-      backgroundColor: 'rgba(139,92,246,0.14)',
-      border: '2px solid rgba(139,92,246,0.3)',
-      boxShadow: '0 2px 12px rgba(0,0,0,0.28), inset 0 -3px 0 rgba(0,255,136,0.45)',
-    };
 
     if (spanPlaylistTitleFullWidth && playlistTitle) {
       const showColumnLetters = layoutMode === '5x15';
@@ -5656,15 +5690,12 @@ const PublicDisplay: React.FC = () => {
     const trimmedPlaylistTitles = playlistNames
       .map((name) => String(name || '').trim())
       .filter(Boolean);
-    // One playlist title. If the old five categories are still in state, use the
-    // round name so the bar does not disappear.
-    const oneBy75HeaderTitle =
-      trimmedPlaylistTitles.length === 1
-        ? trimmedPlaylistTitles[0]
-        : roundHeaderLabel || '';
-    const playlistHeader = oneBy75HeaderTitle
-      ? renderPlaylistNamesHeaderRow('1x75', null, [oneBy75HeaderTitle])
-      : null;
+    // One playlist spans the bar. A blend lists every playlist title. If none
+    // have arrived yet, keep the round name so the bar does not disappear.
+    const headerTitles =
+      trimmedPlaylistTitles.length > 0 ? trimmedPlaylistTitles : roundHeaderLabel ? [roundHeaderLabel] : [];
+    const playlistHeader =
+      headerTitles.length > 0 ? renderPlaylistNamesHeaderRow('1x75', null, headerTitles) : null;
 
     const fullCardColClass =
       isFullCardPattern && uncapFullCardCallLayout ? ' call-carousel-col--full-card' : '';
@@ -6661,14 +6692,14 @@ const PublicDisplay: React.FC = () => {
             exit={{ opacity: 0, scale: 0.9 }}
             transition={{ type: 'spring', stiffness: 420, damping: 24 }}
             style={{
-              // Centered over the sidebar column (.bottom-row is 0.45fr/1.55fr → left col ≈ 22.5cqw),
-              // in the negative space between the QR/logo panel and the bottom edge.
               position: 'fixed',
-              left: 0,
-              bottom: '2.5cqh',
-              width: '22.5cqw',
+              top: `${headerToastTopPx}px`,
+              right: 'max(16px, env(safe-area-inset-right))',
+              left: 'auto',
+              width: 'auto',
+              maxWidth: 'min(42cqw, 520px)',
               display: 'flex',
-              justifyContent: 'center',
+              justifyContent: 'flex-end',
               zIndex: 10000,
               pointerEvents: 'none',
             }}
@@ -7481,8 +7512,7 @@ const PublicDisplay: React.FC = () => {
                 // Pre-game: playlist loaded, no songs yet — headers + empty five-column grid.
                 const trimmedPlaylistCount = playlistNames.filter((n) => String(n || '').trim()).length;
                 if (trimmedPlaylistCount > 0 && played.length === 0) {
-                  const headerLayout =
-                    trimmedPlaylistCount <= 1 && !columnCallListLayout ? '1x75' : '5x15';
+                  const headerLayout = columnCallListLayout ? '5x15' : '1x75';
                   return (
                     <div className="call-list-content">
                       {renderPlaylistNamesHeaderRow(headerLayout)}
