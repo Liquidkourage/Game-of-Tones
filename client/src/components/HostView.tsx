@@ -13493,10 +13493,6 @@ const HostView: React.FC = () => {
       showToast('Open a room first.', 'info');
       return;
     }
-    if (gameState === 'playing') {
-      showToast('Finish the live round first. A round that is already playing stays as it is.', 'info');
-      return;
-    }
     const songs = (finalizedOrder && finalizedOrder.length > 0 ? finalizedOrder : songList).filter(
       (song) => song && song.id,
     );
@@ -13546,7 +13542,7 @@ const HostView: React.FC = () => {
         duration_ms: song.duration,
       })),
     });
-  }, [socket, roomId, gameState, finalizedOrder, songList, hostAccount?.id, showToast]);
+  }, [socket, roomId, finalizedOrder, songList, hostAccount?.id, showToast]);
 
   const useCleanRecordings = useCallback(
     async (selected: CleanEditProposal[]) => {
@@ -17037,7 +17033,7 @@ const HostView: React.FC = () => {
                 onPreferCleanRecordingsChange={setPreferCleanRecordings}
                 onFindCleanRecordings={findCleanRecordings}
                 findCleanBusy={cleanEditBusy}
-                findCleanDisabled={gameState === 'playing' || !roomId}
+                findCleanDisabled={!roomId}
               />
               {cleanEditReview ? (
                 <CleanEditReview
