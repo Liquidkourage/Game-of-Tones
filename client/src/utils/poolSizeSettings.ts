@@ -25,7 +25,9 @@ export function normalizeListSongs(raw: unknown): number {
 }
 
 export function roundPoolLayout(raw: unknown, playlistCount: number): RoundPoolLayout {
-  if (raw === 'one_list' || raw === 'columns') return raw;
+  if (raw === 'one_list') return 'one_list';
+  // Five columns only when this round actually has five playlists.
+  // Fewer or more still blend into one list, even if Five columns was selected.
   return playlistCount === 5 ? 'columns' : 'one_list';
 }
 

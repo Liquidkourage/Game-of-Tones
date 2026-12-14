@@ -17,6 +17,7 @@ import {
   type PatternCompositeSpec,
   type SavedCustomPattern,
 } from '../patternDefinitions';
+import { roundPoolLayout } from '../utils/poolSizeSettings';
 import HostPatternMiniPreview from './HostPatternMiniPreview';
 import HostPatternPrizeLadderEditor from './host/HostPatternPrizeLadderEditor';
 import {
@@ -252,11 +253,8 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
       });
   const ladderActive = ladderIsActiveClient(round.patternPrizeLadder);
 
-  const layout = round.poolLayout === 'one_list' || round.poolLayout === 'columns'
-    ? round.poolLayout
-    : playlistCount === 5
-      ? 'columns'
-      : 'one_list';
+  const layout = roundPoolLayout(round.poolLayout, playlistCount);
+  const columnsWaitingForFifth = round.poolLayout === 'columns' && playlistCount !== 5;
 
   return (
     <div className="round-bucket-settings host-ui">
@@ -284,7 +282,9 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
       <p className="host-host-prefs__hint">
         {layout === 'columns'
           ? 'Needs exactly 5 playlists, one per column.'
-          : 'Blends every playlist on this round into one game. Two or more is fine.'}
+          : columnsWaitingForFifth
+            ? 'These playlists blend into one game. Five columns turns on if you add a fifth playlist.'
+            : 'Blends every playlist on this round into one game. Two or more is fine.'}
       </p>
       <div className="round-bucket-settings__row">
         <label className="round-bucket-settings__field round-bucket-settings__field--prize">

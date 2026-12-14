@@ -14,6 +14,8 @@ export type PoolSongLike = {
   sourcePlaylistName?: string;
 };
 
+import { roundPoolLayout } from './poolSizeSettings';
+
 /** Normalize Spotify URIs so `spotify:playlist:abc` matches bare `abc`. */
 export function canonicalPlaylistIdForMatch(id: string): string {
   const s = String(id).trim();
@@ -190,12 +192,7 @@ export function computeEffectiveBingoPoolPreview(
   const columnSlots = opts?.columnSlots ?? COLUMN_SLOT_DEFAULT;
   const listCap = opts?.listCap ?? 75;
   const listMin = opts?.listMin ?? listCap;
-  const layout =
-    opts?.poolLayout === 'columns' || opts?.poolLayout === 'one_list'
-      ? opts.poolLayout
-      : playlists.length === 5
-        ? 'columns'
-        : 'one_list';
+  const layout = roundPoolLayout(opts?.poolLayout, playlists.length);
 
   const perListUnique = buildPerListUnique(playlists, allSongs);
 

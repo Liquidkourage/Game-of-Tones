@@ -21,6 +21,7 @@ import {
   remapIndexAfterMove,
 } from '../utils/bingoColumnOrder';
 import { canonicalPlaylistIdForMatch } from '../utils/effectiveBingoPoolPreview';
+import { roundPoolLayout } from '../utils/poolSizeSettings';
 import {
   applyPlaylistIdOrder,
   sortRoundPlaylistsByBingoColumns,
@@ -36,12 +37,7 @@ function minBingoPoolTracksForRound(
   listedOnSpotify: number,
   oneListRequireMin?: number | null,
 ): number {
-  const layout =
-    round.poolLayout === 'columns' || round.poolLayout === 'one_list'
-      ? round.poolLayout
-      : playlistCount === 5
-        ? 'columns'
-        : 'one_list';
+  const layout = roundPoolLayout(round.poolLayout, playlistCount);
   const fs = round.freeSpaceEnabled !== undefined ? round.freeSpaceEnabled : hostDefaultFreeSpace;
   if (layout === 'columns') return (round.savedMixSnapshot?.columnSongs ?? 15) * 5;
   if (round.savedMixSnapshot?.listSongMin) return round.savedMixSnapshot.listSongMin;
@@ -516,12 +512,7 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
     Boolean(focused.savedMixSnapshot?.songs?.length) &&
     poolCount > 0 &&
     poolCount !== focused.savedMixSnapshot!.songs.length;
-  const focusedLayout =
-    focused.poolLayout === 'columns' || focused.poolLayout === 'one_list'
-      ? focused.poolLayout
-      : playlistIds.length === 5
-        ? 'columns'
-        : 'one_list';
+  const focusedLayout = roundPoolLayout(focused.poolLayout, playlistIds.length);
   const playlistStructureOk =
     focusedLayout === 'columns' ? playlistIds.length === 5 : playlistIds.length >= 1 && playlistIds.length <= 12;
   const minRequired = minBingoPoolTracksForRound(
@@ -1024,17 +1015,12 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
         {focused.songCount > 0 || focusedPoolTrackCount > 0 ? (
           <div className="round-planner-bucket__meta">
             {playlistIds.length} playlist{playlistIds.length !== 1 ? 's' : ''}
-            {focusedLayout === 'columns' && playlistIds.length === 5 ? (
+            {focusedLayout === 'columns' ? (
               <span className="round-planner-bucket__meta-muted"> (Five columns)</span>
-            ) : focusedLayout === 'one_list' && playlistStructureOk ? (
+            ) : playlistIds.length > 12 ? (
+              <span className="round-planner-bucket__meta-warn"> · one list allows up to 12 playlists</span>
+            ) : playlistIds.length > 1 ? (
               <span className="round-planner-bucket__meta-muted"> (One list)</span>
-            ) : playlistIds.length > 0 ? (
-              <span className="round-planner-bucket__meta-warn">
-                {' '}
-                · {focusedLayout === 'columns'
-                  ? 'five columns needs 5 playlists'
-                  : 'one list allows up to 12 playlists'}
-              </span>
             ) : null}
             {poolCount > 0 ? (
               <>

@@ -36,7 +36,7 @@ const HostSetupFlow: React.FC<HostSetupFlowProps> = ({
     step === 'playlist' ? playlistReady : step === 'criteria' ? criteriaReady : false;
   const nextBlockedReason =
     step === 'playlist' && !playlistReady
-      ? playlistBlockedReason || 'Add 1 playlist for a round mix, or 5 playlists for column mode.'
+      ? playlistBlockedReason || 'Add at least one playlist. Exactly five use five columns. Any other number blends into one list.'
       : step === 'criteria' && !criteriaReady
         ? 'Finish card setup to continue.'
         : null;

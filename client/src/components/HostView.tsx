@@ -850,12 +850,11 @@ function isMetaPlaylistId(id: unknown): boolean {
 
 /** Five columns need exactly 5 playlists. One list blends 1–12. */
 function isValidRoundPlaylistCount(count: number, layout?: RoundPoolLayout | null): boolean {
-  const resolved = layout === 'columns' || layout === 'one_list' ? layout : roundPoolLayout(undefined, count);
-  return playlistCountAllowed(count, resolved);
+  return playlistCountAllowed(count, roundPoolLayout(layout, count));
 }
 
 function roundPlaylistCountError(count: number, layout?: RoundPoolLayout | null): string {
-  const resolved = layout === 'columns' || layout === 'one_list' ? layout : roundPoolLayout(undefined, count);
+  const resolved = roundPoolLayout(layout, count);
   if (resolved === 'columns') {
     return `Five columns needs exactly 5 playlists. This round has ${count}. Switch it to One list to blend a different number.`;
   }
@@ -864,7 +863,7 @@ function roundPlaylistCountError(count: number, layout?: RoundPoolLayout | null)
 
 /** Mode-aware status line for assignment surfaces (structure only — track readiness is reported separately). */
 function roundPlaylistStructureCopy(count: number, layout?: RoundPoolLayout | null): string {
-  const resolved = layout === 'columns' || layout === 'one_list' ? layout : roundPoolLayout(undefined, count);
+  const resolved = roundPoolLayout(layout, count);
   if (count === 0) return 'Add playlists. Five columns needs 5. One list can blend 2 or more.';
   if (resolved === 'columns') return 'Five columns · one playlist per card column.';
   if (count === 1) return 'One list · this playlist is the whole round.';

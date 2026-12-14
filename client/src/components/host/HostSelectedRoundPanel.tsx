@@ -11,6 +11,7 @@ import {
 import { BINGO_COLUMN_LETTERS } from '../../utils/bingoColumnOrder';
 import { ROUND_PLAYLIST_REORDER_MIME } from '../../utils/roundPlaylistOrder';
 import { playlistDisplayParts } from '../../utils/roundPrintLabels';
+import { roundPoolLayout } from '../../utils/poolSizeSettings';
 import './HostPlaylistLibrary.css';
 
 export type SelectedRoundPlaylistRow = {
@@ -84,12 +85,7 @@ const HostSelectedRoundPanel: React.FC<HostSelectedRoundPanelProps> = ({
   const [dragChipIndex, setDragChipIndex] = useState<number | null>(null);
   const [dropChipIndex, setDropChipIndex] = useState<number | null>(null);
   const count = playlists.length;
-  const layout =
-    poolLayout === 'columns' || poolLayout === 'one_list'
-      ? poolLayout
-      : count === 5
-        ? 'columns'
-        : 'one_list';
+  const layout = roundPoolLayout(poolLayout, count);
   const columnMode = layout === 'columns';
   const letters =
     columnLetters && columnLetters.length === 5 ? columnLetters : BINGO_COLUMN_LETTERS;
@@ -316,7 +312,7 @@ const HostSelectedRoundPanel: React.FC<HostSelectedRoundPanelProps> = ({
             </div>
           ) : null}
           <p className="host-selected-round__empty" role="status">
-            Add 1 playlist for a round mix, or 5 playlists for column mode.{' '}
+            Add one or more playlists. Five of them use five columns. Any other number blends into one list.{' '}
             {onDropPlaylist
               ? 'Drag a playlist from the library here (or onto a round above), or use the Rounds button on a playlist row.'
               : 'Drag a playlist from the library onto a round above, or use the Rounds button on a playlist row.'}

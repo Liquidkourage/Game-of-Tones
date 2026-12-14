@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Play, Plus, X } from 'lucide-react';
 import { BINGO_COLUMN_LETTERS } from '../../utils/bingoColumnOrder';
 import { playlistDisplayParts } from '../../utils/roundPrintLabels';
+import { roundPoolLayout } from '../../utils/poolSizeSettings';
 
 /** Custom MIME so round reorder does not collide with playlist `text/plain` drops. */
 const ROUND_DRAG_MIME = 'application/x-got-round-index';
@@ -400,15 +401,7 @@ const HostRoundTimeline: React.FC<HostRoundTimelineProps> = ({
                     <>
                       {r.playlistCount} playlist{r.playlistCount !== 1 ? 's' : ''}
                       {(() => {
-                        const layout =
-                          r.poolLayout === 'columns' || r.poolLayout === 'one_list'
-                            ? r.poolLayout
-                            : r.playlistCount === 5
-                              ? 'columns'
-                              : 'one_list';
-                        if (layout === 'columns' && r.playlistCount !== 5) {
-                          return ' · five columns needs 5 playlists';
-                        }
+                        const layout = roundPoolLayout(r.poolLayout, r.playlistCount);
                         if (layout === 'one_list' && r.playlistCount > 12) {
                           return ' · one list allows 12 playlists';
                         }

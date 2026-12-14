@@ -84,8 +84,8 @@ const HostSetupTabWorkspace: React.FC<HostSetupTabWorkspaceProps> = ({
           <p className="host-setup-tab-workspace__eyebrow">Card setup</p>
           <h2 className="host-setup-tab-workspace__title">Add playlists first</h2>
           <p className="host-setup-tab-workspace__lead">
-            Rounds need 1 playlist for a round mix, or 5 playlists for column mode. Build tonight&apos;s
-            rounds on the Rounds tab, then come back here to set patterns and playback.
+            Add at least one playlist on the Rounds tab. Two or more blend into one game. Exactly five
+            use five columns. Then come back here to set patterns and playback.
           </p>
           <button type="button" className="btn-primary" onClick={onGoToRounds}>
             Open Rounds
