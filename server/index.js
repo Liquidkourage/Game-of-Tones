@@ -13179,12 +13179,17 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
       mode = '5x15';
     }
 
+    const blendNames = (Array.isArray(playlists) ? playlists : [])
+      .map((p) => (p && typeof p.name === 'string' ? p.name.replace(/^GoT\s+/i, '').trim() : ''))
+      .filter(Boolean);
+    const blendLabel = blendNames.length ? blendNames.join(', ') : 'This one-list round';
+    const blendVerb = blendNames.length === 1 || blendNames.length === 0 ? 'has' : 'have';
     if ((wantColumns && mode !== '5x15') || (!wantColumns && mode !== '1x75')) {
       const message = wantColumns
         ? `Each column playlist needs ${columnSlots} different songs.`
         : oneListHave < listMin && listMin > 25
-          ? `This one-list round has ${oneListHave} different songs. Settings asks for ${listMin}. Uncheck “Require this many” to play this shorter blend, or add songs.`
-          : `This one-list round has ${oneListHave} different songs. It needs at least ${listMin}.`;
+          ? `${blendLabel} ${blendVerb} ${oneListHave} different songs. Settings asks for ${listMin}. Uncheck “Require this many” to play this shorter blend, or add songs.`
+          : `${blendLabel} ${blendVerb} ${oneListHave} different songs. It needs at least ${listMin}.`;
       console.error(`❌ ${message}`);
       if (roomForSizes) roomForSizes.bingoPoolError = message;
       io.to(roomId).emit('bingo-card-error', {
@@ -13342,10 +13347,15 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
         base = properShuffle(dedupeSongsForOneList(perListUnique.flatMap((pl) => pl.songs || []))).slice(0, listCap);
       }
       if (base.length < listMin) {
+        const shortNames = (Array.isArray(playlists) ? playlists : [])
+          .map((p) => (p && typeof p.name === 'string' ? p.name.replace(/^GoT\s+/i, '').trim() : ''))
+          .filter(Boolean);
+        const shortLabel = shortNames.length ? shortNames.join(', ') : 'This one-list round';
+        const shortVerb = shortNames.length === 1 || shortNames.length === 0 ? 'has' : 'have';
         const message =
           listMin > 25
-            ? `This one-list round has ${base.length} different songs. Settings asks for ${listMin}. Uncheck “Require this many” to play this shorter blend, or add songs.`
-            : `This one-list round has ${base.length} different songs. It needs at least ${listMin}.`;
+            ? `${shortLabel} ${shortVerb} ${base.length} different songs. Settings asks for ${listMin}. Uncheck “Require this many” to play this shorter blend, or add songs.`
+            : `${shortLabel} ${shortVerb} ${base.length} different songs. It needs at least ${listMin}.`;
         console.error(`❌ ${message}`);
         const roomShort = rooms.get(roomId);
         if (roomShort) roomShort.bingoPoolError = message;
