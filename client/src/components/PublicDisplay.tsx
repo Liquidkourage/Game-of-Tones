@@ -1764,9 +1764,8 @@ const PublicDisplay: React.FC = () => {
 
   /**
    * Pixel box available for title+artist text inside one call card (measured layout
-   * minus card padding). Full width on every line. The call number sits in a
-   * bottom-left strip (32px ball, 6px of which is the card pad), so that strip
-   * is not part of the text box.
+   * minus card padding). Full width and full height. The call number overlays the
+   * corner and does not shrink this box.
    */
   function callCardFitBox(
     layout: '5x15' | 'carousel',
@@ -1783,8 +1782,7 @@ const PublicDisplay: React.FC = () => {
     // Col clientWidth is border-box (includes column pad). Match DOM content width.
     const innerColW = Math.max(32, colWidthPx - 2 * CALL_CARD_COLUMN_PAD_X_PX);
     const contentW = Math.max(32, innerColW - 2 * CALL_CARD_PAD_X_PX);
-    const callNumBallInsetPx = 32 - CALL_CARD_PAD_Y_PX;
-    const boxHeightPx = Math.max(20, rowPx - 2 * CALL_CARD_PAD_Y_PX - callNumBallInsetPx);
+    const boxHeightPx = Math.max(20, rowPx - 2 * CALL_CARD_PAD_Y_PX);
     return {
       boxWidthPx: contentW,
       firstLineWidthPx: contentW,
@@ -4611,7 +4609,7 @@ const PublicDisplay: React.FC = () => {
       overflow: 'visible',
       textAlign: 'center',
       position: 'relative',
-      zIndex: 1,
+      zIndex: 4,
       boxSizing: 'border-box' as const,
     };
   };
@@ -4753,7 +4751,7 @@ const PublicDisplay: React.FC = () => {
             boxSizing: 'border-box',
             textAlign: 'center',
             position: 'relative',
-            zIndex: 1,
+            zIndex: 3,
           }}
         >
           {/* Title + artist stack; overflow backoff shrinks type — no mid-title guillotine. */}
@@ -5875,7 +5873,7 @@ const PublicDisplay: React.FC = () => {
 
   return (
     <PublicDisplayCanonShell>
-    <RoundStartCountdown endsAt={roundStartCountdownEndsAt} />
+    <RoundStartCountdown endsAt={roundStartCountdownEndsAt} venue />
     <div
       ref={bindDisplayNode}
       className={`public-display public-display--glass${venueBranding ? ' public-display--venue' : ''}`}

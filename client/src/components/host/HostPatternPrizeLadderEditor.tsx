@@ -1,5 +1,7 @@
 import React from 'react';
+import type { SavedCustomPattern } from '../../patternDefinitions';
 import {
+  canonicalStagePattern,
   defaultStageLabel,
   makeDefaultPrizeStage,
   normalizeLinesRequiredClient,
@@ -22,13 +24,23 @@ const STAGE_PATTERN_OPTIONS: { value: string; label: string }[] = [
 
 type Props = {
   stages: PatternPrizeStage[];
+  savedCustomPatterns?: SavedCustomPattern[];
   onChange: (next: PatternPrizeStage[]) => void;
   disabled?: boolean;
   className?: string;
 };
 
+function stagePatternSelectValue(stage: PatternPrizeStage, customs: SavedCustomPattern[]): string {
+  if (stage.pattern === 'blackout') return 'full_card';
+  if (stage.pattern !== 'custom') return stage.pattern;
+  const name = String(stage.customPatternName || '').trim();
+  const match = customs.find((row) => row.name === name);
+  return match ? `custom:${match.id}` : 'custom';
+}
+
 const HostPatternPrizeLadderEditor: React.FC<Props> = ({
   stages,
+  savedCustomPatterns = [],
   onChange,
   disabled = false,
   className,
@@ -58,12 +70,30 @@ const HostPatternPrizeLadderEditor: React.FC<Props> = ({
     const next = stages.map((s, i) => {
       if (i !== index) return s;
       const merged = { ...s, ...patch };
+      const patternChanged =
+        patch.pattern != null &&
+        canonicalStagePattern(patch.pattern) !== canonicalStagePattern(s.pattern);
+      const linesChanged =
+        patch.linesRequired != null &&
+        normalizeLinesRequiredClient(patch.linesRequired) !==
+          normalizeLinesRequiredClient(s.linesRequired);
+      const customNameChanged =
+        patch.customPatternName != null && patch.customPatternName !== s.customPatternName;
+      if (patternChanged || linesChanged || customNameChanged) delete merged.label;
       if (merged.pattern === 'line') {
         merged.linesRequired = normalizeLinesRequiredClient(
           patch.linesRequired != null ? patch.linesRequired : merged.linesRequired,
         );
       } else {
         delete merged.linesRequired;
+      }
+      if (merged.pattern !== 'custom') {
+        delete merged.customMask;
+        delete merged.customPatternName;
+        delete merged.customMatchReverse;
+        delete merged.customMatchAllowRotation;
+        delete merged.customMatchAllowMirror;
+        delete merged.customMatchAnywhere;
       }
       merged.label = defaultStageLabel(merged);
       return merged;
@@ -92,14 +122,42 @@ const HostPatternPrizeLadderEditor: React.FC<Props> = ({
               <span>Pattern</span>
               <select
                 disabled={disabled}
-                value={stage.pattern === 'blackout' ? 'full_card' : stage.pattern}
-                onChange={(e) => updateAt(index, { pattern: e.target.value })}
+                value={stagePatternSelectValue(stage, savedCustomPatterns)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value.startsWith('custom:')) {
+                    const saved = savedCustomPatterns.find((row) => row.id === value.slice(7));
+                    if (!saved) return;
+                    updateAt(index, {
+                      pattern: 'custom',
+                      customMask: saved.positions,
+                      customPatternName: saved.name,
+                      customMatchReverse: !!saved.matchReverse,
+                      customMatchAllowRotation: !!saved.matchAllowRotation,
+                      customMatchAllowMirror: !!saved.matchAllowMirror,
+                      customMatchAnywhere: !!saved.matchAnywhere,
+                    });
+                    return;
+                  }
+                  updateAt(index, { pattern: value });
+                }}
               >
                 {STAGE_PATTERN_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
+                {savedCustomPatterns.map((row) => (
+                  <option key={row.id} value={`custom:${row.id}`}>
+                    {row.name}
+                  </option>
+                ))}
+                {stage.pattern === 'custom' &&
+                !savedCustomPatterns.some(
+                  (row) => row.name === String(stage.customPatternName || '').trim(),
+                ) ? (
+                  <option value="custom">{stage.customPatternName || 'Custom pattern'}</option>
+                ) : null}
               </select>
             </label>
             {stage.pattern === 'line' ? (

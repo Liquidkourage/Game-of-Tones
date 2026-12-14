@@ -1510,12 +1510,15 @@ class SpotifyService {
    *   429 quarantine (still honors Spotify’s own 429 on the wire).
    */
   async getPlaylistMetadataBrief(playlistId, options = {}) {
-    // Live-show lock always wins — never punch through mid-round for add-by-link.
-    if (this.isNonEssentialTrafficBlocked()) {
+    const allowDuringLiveShow = Boolean(options && options.allowDuringLiveShow);
+    const blocked = this.isNonEssentialTrafficBlocked();
+    const liveOnly = blocked && !this.isQuarantined() && !this.isNonEssentialSuppressed();
+    // Add-by-link stays locked mid-round. An explicit host refresh of one playlist may pass.
+    if (blocked && !(allowDuringLiveShow && liveOnly)) {
       throw this._makeNonEssentialBlockedError('getPlaylistMetadataBrief');
     }
     const emergency = Boolean(options && options.emergencyBypassQuarantine);
-    if (emergency) {
+    if (emergency || (allowDuringLiveShow && liveOnly)) {
       await this.ensureValidToken();
     } else {
       await this._ensureCanCallWebApi('getPlaylistMetadataBrief');
@@ -1560,9 +1563,22 @@ class SpotifyService {
     return String(body.snapshot_id);
   }
 
-  // Get user's playlists
-  async getUserPlaylists() {
-    await this._ensureCanCallWebApi('getUserPlaylists');
+  /**
+   * Get user's playlists.
+   * `allowDuringLiveShow` is only for an explicit host library refresh while a round is playing.
+   * Quarantine and traffic-burst suppression still block the call.
+   */
+  async getUserPlaylists(options = {}) {
+    const allowDuringLiveShow = options && options.allowDuringLiveShow === true;
+    if (
+      allowDuringLiveShow &&
+      !this.isQuarantined() &&
+      !this.isNonEssentialSuppressed()
+    ) {
+      await this.ensureValidToken();
+    } else {
+      await this._ensureCanCallWebApi('getUserPlaylists');
+    }
 
     try {
       const raw = [];
@@ -1703,7 +1719,16 @@ class SpotifyService {
   }
 
   async _getPlaylistTracksImpl(playlistId, playlistInfo = null, options = {}) {
-    await this._ensureCanCallWebApi('getPlaylistTracks');
+    const allowDuringLiveShow = Boolean(options && options.allowDuringLiveShow);
+    if (
+      allowDuringLiveShow &&
+      !this.isQuarantined() &&
+      !this.isNonEssentialSuppressed()
+    ) {
+      await this.ensureValidToken();
+    } else {
+      await this._ensureCanCallWebApi('getPlaylistTracks');
+    }
 
     const cacheKey = String(playlistId);
     if (isInternalTempoPlaylistId(cacheKey)) {

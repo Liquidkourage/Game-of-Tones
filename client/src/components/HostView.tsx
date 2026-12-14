@@ -1773,6 +1773,10 @@ const HostView: React.FC = () => {
   /** Mirrors isSpotifyConnected for callbacks declared above sync effects (catalog schedule, socket reconnect). */
   const isSpotifyConnectedRef = useRef(false);
   const [pendingVerification, setPendingVerification] = useState<any>(null);
+  const pendingVerificationRef = useRef<any>(null);
+  pendingVerificationRef.current = pendingVerification;
+  const [paperCardCode, setPaperCardCode] = useState('');
+  const [paperCardBusy, setPaperCardBusy] = useState(false);
   /** Additional bingo claims waiting after the current verification modal (FIFO). */
   const [bingoVerificationBehindCount, setBingoVerificationBehindCount] = useState(0);
   const [displayPresence, setDisplayPresence] = useState<{
@@ -3080,17 +3084,9 @@ const HostView: React.FC = () => {
     };
   }, []);
 
-  const loadPlaylists = useCallback(async (opts?: { forceRefresh?: boolean }) => {
+  const loadPlaylists = useCallback(async (opts?: { forceRefresh?: boolean; retried429?: boolean }) => {
     const forceRefresh = opts?.forceRefresh === true;
     if (!readHostSpotifyWebEnabled()) return;
-    if (forceRefresh && gameStateRef.current === 'playing') {
-      addLog(
-        'Spotify library refresh is locked during a live round (protects rate limits). Between rounds is fine.',
-        'warn',
-      );
-      if (forceRefresh) setSpotifyPlaylistsRefreshing(false);
-      return;
-    }
     if (forceRefresh) setSpotifyPlaylistsRefreshing(true);
     try {
       const assignedForQuery = eventRoundsRef.current
@@ -3125,6 +3121,14 @@ const HostView: React.FC = () => {
           }
           if (d && typeof d.retryAfterSec === 'number' && d.retryAfterSec > 0) {
             retryMin = ` (retry in about ${Math.max(1, Math.ceil(d.retryAfterSec / 60))} min)`;
+            if (forceRefresh && !opts?.retried429 && d.retryAfterSec <= 90) {
+              const waitSec = Math.max(1, Math.ceil(d.retryAfterSec));
+              addLog(`Spotify asked for a ${waitSec}s wait. Refreshing the library after that.`, 'warn');
+              window.setTimeout(() => {
+                void loadPlaylists({ forceRefresh: true, retried429: true });
+              }, waitSec * 1000);
+              return;
+            }
           }
         } catch {
           /* ignore */
@@ -4671,6 +4675,23 @@ const HostView: React.FC = () => {
     });
 
     // Bingo verification: single handler (avoid duplicate listeners / double state updates)
+    newSocket.on('host-card-check', (data: { paused?: boolean }) => {
+      setGamePaused(!!data?.paused);
+      if (data?.paused) addLog('Paused for a card check', 'info');
+    });
+
+    newSocket.on('printable-verify-result', (data: { ok?: boolean; message?: string }) => {
+      setPaperCardBusy(false);
+      const message = String(data?.message || (data?.ok ? 'Card verified.' : 'That card is not a bingo yet.'));
+      addLog(message, data?.ok ? 'info' : 'warn');
+      showHostAckNotificationSocketRef.current({
+        title: data?.ok ? 'Paper card verified' : 'Paper card',
+        message,
+        variant: data?.ok ? 'info' : 'warning',
+      });
+      if (data?.ok) setPaperCardCode('');
+    });
+
     newSocket.on('bingo-verification-needed', (data: any) => {
       console.log('?? Bingo verification needed:', data?.playerName);
       setPendingVerification(data);
@@ -10390,6 +10411,46 @@ const HostView: React.FC = () => {
     }
   }, [socket, roomId]);
 
+  const gamePausedRef = useRef(gamePaused);
+  gamePausedRef.current = gamePaused;
+
+  useEffect(() => {
+    const blockMiddleDrag = (event: MouseEvent) => {
+      if (event.button === 1) event.preventDefault();
+    };
+    const onMiddleClick = (event: MouseEvent) => {
+      if (event.button !== 1) return;
+      if (!document.hasFocus()) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, a, button, label')) return;
+      if (!socket || !roomId || gameStateRef.current !== 'playing') return;
+      event.preventDefault();
+      if (!gamePausedRef.current) {
+        socket.emit('host-manual-card-pause', { roomId });
+        return;
+      }
+      if (!pendingVerificationRef.current) {
+        socket.emit('resume-song', { roomId });
+        addLog('Resumed after the card check', 'info');
+      }
+    };
+    window.addEventListener('mousedown', blockMiddleDrag);
+    window.addEventListener('auxclick', onMiddleClick);
+    return () => {
+      window.removeEventListener('mousedown', blockMiddleDrag);
+      window.removeEventListener('auxclick', onMiddleClick);
+    };
+  }, [socket, roomId, addLog]);
+
+  const submitPaperCardCode = useCallback(() => {
+    if (!socket || !roomId || paperCardBusy) return;
+    const code = paperCardCode.trim();
+    if (!code) return;
+    setPaperCardBusy(true);
+    socket.emit('verify-printable-card', { roomId, code });
+    window.setTimeout(() => setPaperCardBusy(false), 8000);
+  }, [socket, roomId, paperCardBusy, paperCardCode]);
+
 
   // Debounced volume change with strict synchronization
   const handleVolumeChange = useCallback(async (newVolume: number) => {
@@ -11343,10 +11404,6 @@ const HostView: React.FC = () => {
         showToast('Virtual round playlists refresh from tonight’s game, not Spotify.', 'info');
         return;
       }
-      if (gameStateRef.current === 'playing') {
-        showToast('Finish or pause the live round before refreshing a playlist from Spotify.', 'info');
-        return;
-      }
       if (refreshingAssignedPlaylistId) return;
 
       const id = String(playlist.id);
@@ -11370,7 +11427,7 @@ const HostView: React.FC = () => {
         // 1) Metadata (Spotify / catalog) — title, description, listed total.
         if (!yt && !apple) {
           const metaRes = await hostFetch(
-            `${API_BASE || ''}/api/spotify/playlist-metadata/${encodeURIComponent(id)}`,
+            `${API_BASE || ''}/api/spotify/playlist-metadata/${encodeURIComponent(id)}?allowLive=1`,
             { cache: 'no-store' },
           );
           const metaJson = (await metaRes.json().catch(() => ({}))) as {
@@ -11410,9 +11467,11 @@ const HostView: React.FC = () => {
         }
 
         // 2) Full track list with refresh=1 (bypass Tempo track cache).
+        // allowLive lets this one playlist load while another round is playing.
         const qs = new URLSearchParams();
         if (nextName) qs.set('playlistName', nextName);
         qs.set('refresh', '1');
+        qs.set('allowLive', '1');
         const q = qs.toString();
         const tracksUrl = yt
           ? `${API_BASE || ''}/api/youtube/music/playlist/${encodeURIComponent(id)}/items?${q}`
@@ -17148,6 +17207,76 @@ const HostView: React.FC = () => {
       )}
 
         
+
+      {(gameState === 'playing' || gamePaused) && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            submitPaperCardCode();
+          }}
+          style={{
+            position: 'fixed',
+            right: 'max(12px, env(safe-area-inset-right))',
+            bottom: 'max(12px, env(safe-area-inset-bottom))',
+            zIndex: 9000,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 8,
+            maxWidth: 'min(420px, calc(100vw - 24px))',
+            padding: '10px 12px',
+            borderRadius: 12,
+            background: 'rgba(8, 16, 14, 0.94)',
+            border: '1px solid rgba(0, 255, 136, 0.45)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+          }}
+        >
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, color: '#d8ffe9', fontSize: 12 }}>
+            Paper card
+            <input
+              value={paperCardCode}
+              onChange={(event) => setPaperCardCode(event.target.value.toUpperCase())}
+              maxLength={6}
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="K7M2"
+              aria-label="Paper card code"
+              style={{
+                width: 96,
+                minHeight: 44,
+                padding: '0 10px',
+                borderRadius: 8,
+                border: '1px solid rgba(0, 255, 136, 0.4)',
+                background: '#04110c',
+                color: '#f4fff9',
+                fontSize: 18,
+                fontWeight: 700,
+                letterSpacing: '0.08em',
+              }}
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={paperCardBusy || paperCardCode.trim().length < 4}
+            style={{
+              minHeight: 44,
+              padding: '0 14px',
+              borderRadius: 8,
+              border: 'none',
+              background: '#00e887',
+              color: '#042016',
+              fontWeight: 800,
+              cursor: 'pointer',
+            }}
+          >
+            {paperCardBusy ? 'Checking…' : 'Verify'}
+          </button>
+          <span style={{ flexBasis: '100%', color: '#9fb8aa', fontSize: 12, lineHeight: 1.35 }}>
+            Middle-click pauses for a card check. Middle-click again to resume.
+          </span>
+        </form>
+      )}
 
       {/* Bingo Verification Modal */}
       {pendingVerification && (

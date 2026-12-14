@@ -79,6 +79,7 @@ const PLAIN_FIELDS = [
   'selectedDeviceId',
   'createdAt',
   'callSequence',
+  'printableCardRegistry',
 ];
 
 function cloneJson(value) {

@@ -18,6 +18,8 @@ export type PrintableSquare = {
 export type PrintableCard = {
   squares: PrintableSquare[];
   printableIndex?: number;
+  /** Short code the host types to check this sheet. */
+  hostCode?: string;
 };
 
 function gridFromSquares(squares: PrintableSquare[]): (PrintableSquare | null)[][] {
@@ -537,6 +539,19 @@ function drawBingoCardInSlot(
   const drawLogoUnderCells = logoForGrid != null;
 
   drawCardHeader(doc, layout, opts);
+  const hostCode = String(card.hostCode || '').trim();
+  if (hostCode) {
+    const codeX = originX + slotW - layout.pad;
+    const codeTop = originY + layout.pad + 7;
+    doc.setTextColor(INK_MUTED.r, INK_MUTED.g, INK_MUTED.b);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(Math.max(6, Math.min(8, layout.pad + 4)));
+    doc.text('CARD', codeX, codeTop, { align: 'right' });
+    doc.setTextColor(INK.r, INK.g, INK.b);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(Math.max(9, Math.min(13, slotW * 0.045)));
+    doc.text(hostCode, codeX, codeTop + 11, { align: 'right' });
+  }
 
   if (drawLogoUnderCells && logoForGrid) {
     const ix = gridX + (gridW - logoForGrid.drawW) / 2;

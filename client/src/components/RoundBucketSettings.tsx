@@ -267,6 +267,7 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
 
       <HostPatternPrizeLadderEditor
         stages={ladderStages}
+        savedCustomPatterns={savedCustomPatterns}
         onChange={(next) => {
           if (next.length >= 2) {
             onUpdateBingo(roundIndex, {

@@ -58,6 +58,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Venue projector: DJ Louie fills most of the screen. Phones keep the smaller card. */
+.round-start-countdown--venue .round-start-countdown__card {
+  width: min(96vw, 1280px);
+  max-height: min(94dvh, 1100px);
+  gap: clamp(8px, 1.6dvh, 20px);
+}
+
+.round-start-countdown--venue .round-start-countdown__headline {
+  font-size: clamp(2rem, 4.6vw, 4.2rem);
+}
+
+.round-start-countdown--venue .round-start-countdown__art {
+  width: min(92vw, 1180px);
+  max-height: min(68dvh, 860px);
+}
+
+.round-start-countdown--venue .round-start-countdown__count {
+  font-size: clamp(5.5rem, 14vw, 11rem);
+}
+
 @media (max-height: 500px) {
   .round-start-countdown__headline {
     font-size: clamp(1.05rem, 3.6vw, 1.45rem);

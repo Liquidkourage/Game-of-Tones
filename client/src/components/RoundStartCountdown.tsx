@@ -14,7 +14,10 @@ export function roundStartCountdownEndsAtFromPayload(raw: unknown): number | nul
  * Centered 5-4-3-2-1 before the first song. The number follows the server end time
  * so the venue screen and phones land together.
  */
-const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) => {
+const RoundStartCountdown: React.FC<{ endsAt: number | null; venue?: boolean }> = ({
+  endsAt,
+  venue = false,
+}) => {
   const [now, setNow] = useState(() => Date.now());
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -36,7 +39,7 @@ const RoundStartCountdown: React.FC<{ endsAt: number | null }> = ({ endsAt }) =>
 
   return createPortal(
     <div
-      className="round-start-countdown"
+      className={venue ? 'round-start-countdown round-start-countdown--venue' : 'round-start-countdown'}
       role="dialog"
       aria-modal="true"
       aria-label={`DJ Louie says get ready! Starting in ${seconds}`}

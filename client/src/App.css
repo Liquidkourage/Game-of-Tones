@@ -970,7 +970,7 @@ body {
   top: auto;
   bottom: 0;
   left: 0;
-  z-index: 6;
+  z-index: 1;
   width: 32px;
   height: 32px;
   box-sizing: border-box;
@@ -1100,10 +1100,11 @@ body {
   gap: clamp(2px, 0.35cqmin, 5px);
 }
 
-/* Leave the bottom-left ball a clear strip. 32px ball minus the card's 6px pad. */
+/* Song text paints above the ball. No extra pad — that was shoving the artist up. */
 .App .public-display .call-item .call-song-info {
   box-sizing: border-box;
-  padding-bottom: 26px;
+  position: relative;
+  z-index: 3;
 }
 
 .App .call-carousel-col-inner > .call-item:hover {

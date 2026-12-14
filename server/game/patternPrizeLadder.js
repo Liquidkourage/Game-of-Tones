@@ -45,10 +45,14 @@ function sanitizeLabel(raw) {
   return String(raw).trim().slice(0, 80);
 }
 
+function isAutoLineStageLabel(label) {
+  return /^any\s+\d+\s+lines?$/i.test(String(label || '').trim());
+}
+
 function defaultStageLabel(stage) {
-  const custom = sanitizeLabel(stage?.label);
-  if (custom) return custom;
   const pat = canonicalStagePattern(stage?.pattern);
+  const custom = sanitizeLabel(stage?.label);
+  if (custom && !(pat !== 'line' && isAutoLineStageLabel(custom))) return custom;
   if (pat === 'line') {
     const n = normalizeLinesRequired(stage?.linesRequired);
     return n === 1 ? 'Any 1 line' : `Any ${n} lines`;
@@ -118,6 +122,9 @@ function normalizePatternPrizeStage(raw, opts = {}) {
         atMs: Number.isFinite(Number(cb.atMs)) ? Number(cb.atMs) : Date.now(),
       };
     }
+  }
+  if (stage.label && stage.pattern !== 'line' && isAutoLineStageLabel(stage.label)) {
+    delete stage.label;
   }
   if (!stage.label) stage.label = defaultStageLabel(stage);
   return stage;

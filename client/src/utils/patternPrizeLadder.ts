@@ -55,10 +55,15 @@ export function normalizeLinesRequiredClient(raw: unknown): number {
   return Math.min(6, Math.max(1, Math.round(x)));
 }
 
+function isAutoLineStageLabel(label: string): boolean {
+  return /^any\s+\d+\s+lines?$/i.test(label.trim());
+}
+
 export function defaultStageLabel(stage: Partial<PatternPrizeStage> | null | undefined): string {
-  const custom = String(stage?.label || '').trim();
-  if (custom) return custom;
   const pat = canonicalStagePattern(stage?.pattern);
+  const custom = String(stage?.label || '').trim();
+  // "Any 4 lines" left over from adding a stage must not stick when the pattern is Full card.
+  if (custom && !(pat !== 'line' && isAutoLineStageLabel(custom))) return custom;
   if (pat === 'line') {
     const n = normalizeLinesRequiredClient(stage?.linesRequired);
     return n === 1 ? 'Any 1 line' : `Any ${n} lines`;
@@ -99,6 +104,12 @@ export function normalizePatternPrizeStage(
     if (Array.isArray(o.customMask)) stage.customMask = o.customMask as boolean[][] | string[];
     const cpn = typeof o.customPatternName === 'string' ? o.customPatternName.trim() : '';
     if (cpn) stage.customPatternName = cpn;
+    if (o.customMatchReverse != null) stage.customMatchReverse = !!o.customMatchReverse;
+    if (o.customMatchAllowRotation != null) {
+      stage.customMatchAllowRotation = !!o.customMatchAllowRotation;
+    }
+    if (o.customMatchAllowMirror != null) stage.customMatchAllowMirror = !!o.customMatchAllowMirror;
+    if (o.customMatchAnywhere != null) stage.customMatchAnywhere = !!o.customMatchAnywhere;
   }
   if (o.claimedBy && typeof o.claimedBy === 'object') {
     const cb = o.claimedBy as Record<string, unknown>;
@@ -112,6 +123,9 @@ export function normalizePatternPrizeStage(
         atMs: Number.isFinite(Number(cb.atMs)) ? Number(cb.atMs) : undefined,
       };
     }
+  }
+  if (stage.label && stage.pattern !== 'line' && isAutoLineStageLabel(stage.label)) {
+    delete stage.label;
   }
   if (!stage.label) stage.label = defaultStageLabel(stage);
   return stage;

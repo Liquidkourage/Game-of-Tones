@@ -2955,7 +2955,7 @@ function makeSpotifyUpstreamUnavailableError(retryAfterSec) {
  * stored cache/prep snapshot (never another host's live Spotify token).
  * @returns {{ tracks: object[], fromTracksCache?: boolean, stale?: boolean, cacheUpdatedAt?: Date, upstreamUnavailable?: boolean, cacheMessage?: string, fromOrgTeammateCache?: boolean, fromOrgPrepSnapshot?: boolean, fromAdminHostCache?: boolean, fromAdminPrepSnapshot?: boolean }}
  */
-async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { forceRefresh }) {
+async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { forceRefresh, allowDuringLiveShow = false }) {
   const uid = hostAuth.getHostUserIdFromRequest(req);
   const orgId = uid != null ? `user_${uid}` : null;
   const svc = spotifyForRequest(req);
@@ -3157,7 +3157,16 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
     }
   }
 
-  if (svc.isQuarantined() || (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked())) {
+  const tracksQuarantined = svc.isQuarantined();
+  const tracksBurst =
+    typeof svc.isNonEssentialSuppressed === 'function' && svc.isNonEssentialSuppressed();
+  const tracksBlocked =
+    tracksQuarantined ||
+    tracksBurst ||
+    (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked());
+  const tracksLiveOnly = tracksBlocked && !tracksQuarantined && !tracksBurst;
+  // Explicit one-playlist refresh may read tracks during a live round. Quarantine still blocks.
+  if (tracksBlocked && !(allowDuringLiveShow && tracksLiveOnly)) {
     if (dbRow && Array.isArray(dbRow.tracks) && dbRow.tracks.length > 0) {
       if (spotifyPipelineLog.isEnabled()) {
         spotifyPipelineLog.log('playlist_tracks_serving_from_db_cache', {
@@ -3215,6 +3224,7 @@ async function fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { fo
     const fetched = await svc.getPlaylistTracks(playlistId, playlistInfo, {
       forceRefresh: force,
       returnLoadStats: true,
+      allowDuringLiveShow: allowDuringLiveShow && tracksLiveOnly,
     });
     const tracks = fetched.tracks;
     const loadStats = fetched.loadStats || null;
@@ -5878,6 +5888,22 @@ async function playNextSongSimple(roomId, deviceId, options = {}) {
     return;
   }
 
+  // Brief silence between songs so a new track is obvious. Not used on the first song or a retry.
+  if (!retrying) {
+    const gapEpoch = room._playbackEpoch || 0;
+    const gapIndex = room.currentSongIndex ?? 0;
+    try {
+      await pauseSpotifyForRoom(roomId, room);
+    } catch {
+      /* pause is best-effort; the wait still marks the change */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const liveGap = rooms.get(roomId);
+    if (!liveGap || liveGap.gameState !== 'playing' || !liveGap.playlistSongs) return;
+    if ((liveGap._playbackEpoch || 0) !== gapEpoch) return;
+    if ((liveGap.currentSongIndex ?? 0) !== gapIndex) return;
+  }
+
   let spGate = null;
   try {
     spGate = spotifyFor(roomId);
@@ -7969,6 +7995,74 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('verify-printable-card', (data = {}) => {
+    try {
+      const roomId = data.roomId;
+      const room = rooms.get(roomId);
+      if (!room) {
+        socket.emit('printable-verify-result', { ok: false, message: 'Room not found.' });
+        return;
+      }
+      if (!participantIdentity.requireHost(socket, room)) {
+        socket.emit('printable-verify-result', { ok: false, message: 'Only the host can verify a paper card.' });
+        return;
+      }
+      const live =
+        room.gameState === 'playing' || room.gameState === 'paused_for_verification';
+      if (!live) {
+        socket.emit('printable-verify-result', {
+          ok: false,
+          message: 'Start the round before verifying a paper card.',
+        });
+        return;
+      }
+      const code = normalizePrintableHostCode(data.code);
+      if (!code || code === 'PREVIEW') {
+        socket.emit('printable-verify-result', { ok: false, message: 'Enter the card code printed on the sheet.' });
+        return;
+      }
+      const entry = ensurePrintableCardRegistry(room).find((row) => row && row.code === code);
+      if (!entry) {
+        socket.emit('printable-verify-result', {
+          ok: false,
+          message: `No printed card uses ${code}. Print the cards from this room, then use the code on the sheet.`,
+        });
+        return;
+      }
+      const result = awardPrintedCardBingo(roomId, room, entry);
+      socket.emit('printable-verify-result', result);
+      if (result.ok) {
+        io.to(roomId).emit('host-card-check', { paused: room.gameState === 'paused_for_verification' });
+      }
+    } catch (e) {
+      console.error('verify-printable-card:', e);
+      socket.emit('printable-verify-result', {
+        ok: false,
+        message: 'Could not verify that card. Try again.',
+      });
+    }
+  });
+
+  socket.on('host-manual-card-pause', (data = {}) => {
+    try {
+      const roomId = data.roomId;
+      const room = rooms.get(roomId);
+      if (!room) return;
+      if (!participantIdentity.requireHost(socket, room)) return;
+      if (room.gameState !== 'playing') return;
+      beginBingoVerificationPause(roomId, room, 'host mouse — card check');
+      const payload = { paused: true, reason: 'manual_card_check' };
+      room.players.forEach((playerData, hostSocketId) => {
+        if (!playerData.isHost) return;
+        const hostSocket = io.sockets.sockets.get(hostSocketId);
+        if (hostSocket) hostSocket.emit('host-card-check', payload);
+      });
+      routineServerLog(`🛑 Host paused room ${roomId} from the mouse for a card check`);
+    } catch (e) {
+      console.warn('host-manual-card-pause:', e?.message || e);
+    }
+  });
+
   socket.on('request-finalized-order', (data = {}) => {
     try {
       const roomId = data.roomId;
@@ -7983,6 +8077,178 @@ io.on('connection', (socket) => {
       console.warn('request-finalized-order:', e?.message || e);
     }
   });
+
+  const PRINTABLE_HOST_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  function ensurePrintableCardRegistry(room) {
+    if (!Array.isArray(room.printableCardRegistry)) room.printableCardRegistry = [];
+    return room.printableCardRegistry;
+  }
+
+  function mintPrintableHostCode(room) {
+    const used = new Set(
+      ensurePrintableCardRegistry(room)
+        .map((row) => (row && row.code ? String(row.code) : ''))
+        .filter(Boolean),
+    );
+    for (let attempt = 0; attempt < 48; attempt++) {
+      let code = '';
+      for (let i = 0; i < 4; i++) {
+        code += PRINTABLE_HOST_CODE_ALPHABET[Math.floor(Math.random() * PRINTABLE_HOST_CODE_ALPHABET.length)];
+      }
+      if (!used.has(code)) return code;
+    }
+    return `Z${Date.now().toString(36).toUpperCase().slice(-3)}`;
+  }
+
+  function normalizePrintableHostCode(raw) {
+    return String(raw || '')
+      .toUpperCase()
+      .replace(/[^A-Z2-9]/g, '')
+      .slice(0, 6);
+  }
+
+  function calledSongIdSetForRoom(room) {
+    const ids = new Set(Array.isArray(room?.calledSongIds) ? room.calledSongIds : []);
+    if (room?.currentSong?.id) ids.add(room.currentSong.id);
+    return ids;
+  }
+
+  function bingoCardFromPrintableEntry(entry, calledIds) {
+    const squares = (Array.isArray(entry?.squares) ? entry.squares : []).map((sq) => ({
+      position: sq.position,
+      songId: sq.songId,
+      songName: sq.songName,
+      customSongName: sq.customSongName,
+      artistName: sq.artistName,
+      isFreeSpace: !!sq.isFreeSpace,
+      marked: !!sq.isFreeSpace || !!(sq.songId && calledIds.has(sq.songId)),
+    }));
+    return {
+      id: `print-${entry.code}`,
+      cardId: `print-${entry.code}`,
+      size: 5,
+      squares,
+    };
+  }
+
+  function awardPrintedCardBingo(roomId, room, entry) {
+    if (Array.isArray(room.bingoVerificationQueue) && room.bingoVerificationQueue.length > 0) {
+      return { ok: false, message: 'Finish the bingo already waiting on your screen first.' };
+    }
+    const calledIds = calledSongIdSetForRoom(room);
+    const sourceCard = bingoCardFromPrintableEntry(entry, calledIds);
+    const validationResult = validateBingoForPattern(sourceCard, room);
+    if (!validationResult || !validationResult.valid) {
+      return {
+        ok: false,
+        message: entry.awarded
+          ? `Card ${entry.code} already won, or it has not finished another open prize.`
+          : `Card ${entry.code} is not a bingo yet.`,
+      };
+    }
+    const playerName = `Card ${entry.code}`;
+    const playerId = `paper:${entry.code}`;
+    const player = { name: playerName, avatar: '', isHost: false, hasOfficialRoundWin: true };
+    if (room.gameState === 'playing') {
+      beginBingoVerificationPause(roomId, room, `paper card ${entry.code}`);
+    }
+    const matchedStages = Array.isArray(validationResult.matchedStages) ? validationResult.matchedStages : [];
+    const awardResult = applyBingoApprovalAwards(room, {
+      player,
+      playerId,
+      matchedStages,
+      continueRound: true,
+      sourceCard,
+      claimedCardId: sourceCard.cardId,
+    });
+    entry.awarded = true;
+    let winningPositions = getWinningPatternPositions(sourceCard, room, validationResult);
+    if (!Array.isArray(winningPositions) || winningPositions.length === 0) {
+      winningPositions = sourceCard.squares.filter((s) => s.marked).map((s) => s.position);
+    }
+    const winningCardPayload = {
+      size: 5,
+      squares: sourceCard.squares.map((s) => ({
+        position: s.position,
+        songId: s.songId,
+        songName: s.songName,
+        customSongName: s.customSongName,
+        artistName: s.artistName,
+        marked: !!s.marked,
+        isFreeSpace: !!s.isFreeSpace,
+      })),
+    };
+    const bingoCalledPayload = {
+      playerId,
+      playerName,
+      avatar: '',
+      winners: room.winners,
+      totalWinners: Array.isArray(room.winners) ? room.winners.length : 0,
+      awaitingVerification: false,
+      verified: true,
+      pattern: room.pattern || 'line',
+      winningCard: winningCardPayload,
+      winningPositions,
+      prize: awardResult.displayPrize || null,
+      roundName: awardResult.winnerRoundName || null,
+      roundNumber: room.liveNightBoardRoundNumber,
+      roundWinners: room.roundWinners,
+      showNightBoard: false,
+      continueRound: !!awardResult.keepPlaying,
+      ...(awardResult.awardedStageSummaries && awardResult.awardedStageSummaries.length
+        ? {
+            awardedStages: awardResult.awardedStageSummaries,
+            patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+          }
+        : {}),
+    };
+    clearNightBoardAutoHideTimer(room);
+    room.showNightBoard = false;
+    storeLastDisplayWinnerFromBingoCalled(room, bingoCalledPayload);
+    io.to(roomId).emit('bingo-called', bingoCalledPayload);
+    const hostPayload = {
+      approved: true,
+      playerName,
+      gameEnded: false,
+      roundComplete: !awardResult.keepPlaying,
+      continued: !!awardResult.keepPlaying,
+      awardedStages: awardResult.awardedStageSummaries,
+      roundWinners: room.roundWinners,
+      patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
+      message: awardResult.keepPlaying
+        ? `${playerName} verified — round continues.`
+        : `${playerName} verified — round complete.`,
+      ...(!awardResult.keepPlaying
+        ? { options: { nextRound: true, endGame: true, changePattern: true, changePlaylists: true } }
+        : {}),
+    };
+    let hostsNotified = 0;
+    room.players.forEach((playerData, hostSocketId) => {
+      if (!playerData.isHost) return;
+      const hostSocket = io.sockets.sockets.get(hostSocketId);
+      if (!hostSocket) return;
+      hostSocket.emit('bingo-verified', hostPayload);
+      hostSocket.emit('host-card-check', { paused: false });
+      hostsNotified += 1;
+    });
+    if (hostsNotified === 0 && room.host) {
+      const fallback = io.sockets.sockets.get(room.host);
+      if (fallback) fallback.emit('bingo-verified', hostPayload);
+    }
+    if (awardResult.keepPlaying) {
+      if (room.gameState === 'paused_for_verification') {
+        resumeGameAfterVerificationQueueEmpty(roomId, room, 'Paper card verified — round continues');
+      }
+    } else {
+      room.gameState = 'round_complete';
+      clearRoomTimer(roomId);
+      clearPlaybackWatcher(roomId);
+    }
+    scheduleLiveRoomSnapshot(roomId);
+    routineServerLog(`📄 Paper card ${entry.code} verified in room ${roomId}`);
+    return { ok: true, message: hostPayload.message };
+  }
 
   socket.on('request-printable-cards', (data = {}) => {
     void (async () => {
@@ -8059,8 +8325,28 @@ io.on('connection', (socket) => {
             socket.emit('printable-cards-error', { message: 'Card build failed.' });
             return;
           }
+          if (!isPreviewOnly) {
+            const code = mintPrintableHostCode(room);
+            card.hostCode = code;
+            const registry = ensurePrintableCardRegistry(room);
+            registry.push({
+              code,
+              squares: card.squares.map((sq) => ({
+                position: sq.position,
+                songId: sq.songId,
+                songName: sq.songName,
+                customSongName: sq.customSongName,
+                artistName: sq.artistName,
+                isFreeSpace: !!sq.isFreeSpace,
+              })),
+            });
+            if (registry.length > 2000) registry.splice(0, registry.length - 2000);
+          } else {
+            card.hostCode = 'PREVIEW';
+          }
           cards.push(card);
         }
+        if (!isPreviewOnly) scheduleLiveRoomSnapshot(roomId);
         if (!isPreviewOnly && room.dbOrganizationId && db) {
           const activeEv =
             room.activeOrgEventId != null
@@ -18951,7 +19237,22 @@ app.get('/api/spotify/playlists', async (req, res) => {
       Array.isArray(playlistListCacheRow.playlists) &&
       playlistListCacheRow.playlists.length > 0;
 
-    if (svc.isQuarantined() || (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked())) {
+    const playlistListQuarantined = svc.isQuarantined();
+    const playlistListBurst =
+      typeof svc.isNonEssentialSuppressed === 'function' && svc.isNonEssentialSuppressed();
+    const playlistListLiveLocked =
+      !playlistListQuarantined &&
+      !playlistListBurst &&
+      typeof svc.isNonEssentialTrafficBlocked === 'function' &&
+      svc.isNonEssentialTrafficBlocked();
+    // An explicit Refresh may list /me/playlists during a live round (one paced fetch).
+    // Quarantine and burst suppression still win. This does not fetch playlist tracks.
+    const allowLivePlaylistRefresh = forceLivePlaylistList && playlistListLiveLocked;
+    if (
+      playlistListQuarantined ||
+      playlistListBurst ||
+      (playlistListLiveLocked && !forceLivePlaylistList)
+    ) {
       if (playlistListCacheUsable) {
         if (spotifyPipelineLog.isEnabled()) {
           spotifyPipelineLog.log('playlists_serving_from_list_cache', {
@@ -18967,20 +19268,24 @@ app.get('/api/spotify/playlists', async (req, res) => {
             playlistListCacheRow.spotifyListTotal != null ? playlistListCacheRow.spotifyListTotal : undefined,
           fromSpotifyListCache: true,
           stale: true,
-          liveShowLocked: !svc.isQuarantined(),
+          liveShowLocked: playlistListLiveLocked,
           cacheUpdatedAt: playlistListCacheRow.updatedAt,
-          cacheMessage: svc.isQuarantined()
+          cacheMessage: playlistListQuarantined
             ? 'Spotify quarantine active — serving last saved playlist list.'
-            : 'Live round in progress — playlist library refresh is locked. Showing last saved list.',
+            : playlistListBurst
+              ? 'Spotify library refresh is waiting out a short cooldown. Showing the last saved list.'
+              : 'Live round in progress — playlist library refresh is locked. Showing last saved list.',
           webApiQuarantine: svc.getWebApiQuarantineInfo(),
         });
       }
       return respondSpotifyNonEssentialBlocked(
         res,
         svc,
-        svc.isQuarantined()
+        playlistListQuarantined
           ? 'Spotify API quarantine active (recent 429).'
-          : 'Cannot refresh Spotify playlists while a live round is in progress.',
+          : playlistListBurst
+            ? 'Spotify library refresh is in a short cooldown after heavy traffic. Try again when it ends.'
+            : 'Cannot refresh Spotify playlists while a live round is in progress.',
       );
     }
 
@@ -19022,7 +19327,9 @@ app.get('/api/spotify/playlists', async (req, res) => {
     }
 
     const priorListCache = await loadHostPlaylistListCache(orgId);
-    const { playlists: livePlaylists, spotifyListTotal } = await svc.getUserPlaylists();
+    const { playlists: livePlaylists, spotifyListTotal } = await svc.getUserPlaylists(
+      allowLivePlaylistRefresh ? { allowDuringLiveShow: true } : undefined,
+    );
     // /me/playlists often returns description:null — keep notes we already fetched via brief GET.
     const playlists = mergePlaylistListPreservingDescriptions(
       livePlaylists,
@@ -19131,15 +19438,26 @@ app.get('/api/spotify/playlist-metadata/:playlistId', async (req, res) => {
     if (!svc) {
       return res.status(401).json({ error: 'login_required' });
     }
-    // Refuse before any Spotify call when already quarantined / live-locked.
-    if (
-      (typeof svc.isQuarantined === 'function' && svc.isQuarantined()) ||
-      (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked())
-    ) {
+    const metaAllowLive = req.query.allowLive === '1';
+    const metaQuarantined = typeof svc.isQuarantined === 'function' && svc.isQuarantined();
+    const metaBurst =
+      typeof svc.isNonEssentialSuppressed === 'function' && svc.isNonEssentialSuppressed();
+    const metaBlocked =
+      metaQuarantined ||
+      metaBurst ||
+      (typeof svc.isNonEssentialTrafficBlocked === 'function' && svc.isNonEssentialTrafficBlocked());
+    const metaLiveOnly = metaBlocked && !metaQuarantined && !metaBurst;
+    // Refuse before any Spotify call when quarantined, in a burst cooldown, or live-locked
+    // without an explicit one-playlist refresh.
+    if (metaBlocked && !(metaAllowLive && metaLiveOnly)) {
       return respondSpotifyNonEssentialBlocked(
         res,
         svc,
-        'Cannot load playlist notes while Spotify quarantine is active or a live round is in progress.',
+        metaQuarantined
+          ? 'Cannot load playlist notes while Spotify quarantine is active.'
+          : metaBurst
+            ? 'Playlist refresh is in a short cooldown. Try again when it ends.'
+            : 'Cannot load playlist notes while a live round is in progress.',
       );
     }
     const pid = parseSpotifyPlaylistIdFromUserInput(req.params.playlistId);
@@ -19153,7 +19471,9 @@ app.get('/api/spotify/playlist-metadata/:playlistId', async (req, res) => {
       });
     }
     // No emergency bypass — playlist notes are non-essential; respect quarantine.
-    const playlist = await svc.getPlaylistMetadataBrief(pid);
+    const playlist = await svc.getPlaylistMetadataBrief(pid, {
+      allowDuringLiveShow: metaAllowLive && metaLiveOnly,
+    });
     // Always patch list-cache meta on explicit metadata fetch (title / count / description).
     if (playlist && playlist.id) {
       await patchHostPlaylistListCacheMeta(orgId, playlist.id, {
@@ -19710,7 +20030,11 @@ app.get('/api/spotify/playlist-tracks/:playlistId', async (req, res) => {
       req.query.refresh === '1' ||
       req.query.refresh === 'true' ||
       req.query.forceRefresh === '1';
-    const result = await fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, { forceRefresh });
+    const allowDuringLiveShow = forceRefresh && (req.query.allowLive === '1' || req.query.allowLive === 'true');
+    const result = await fetchHostPlaylistTracksForApi(req, playlistId, playlistInfo, {
+      forceRefresh,
+      allowDuringLiveShow,
+    });
 
     // Dynamic per-host Spotify data — discourage proxy/browser caching of playlist payloads (was showing as 304 + tiny transfer in DevTools).
     res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
