@@ -20,6 +20,8 @@ export type RoundTimelineRow = {
   isSelected?: boolean;
   /** Optional prize label for this round. */
   prize?: string;
+  /** columns or one_list. Missing: five playlists are columns, anything else is one list. */
+  poolLayout?: 'columns' | 'one_list';
 };
 
 type HostRoundTimelineProps = {
@@ -397,8 +399,23 @@ const HostRoundTimeline: React.FC<HostRoundTimelineProps> = ({
                   ) : (
                     <>
                       {r.playlistCount} playlist{r.playlistCount !== 1 ? 's' : ''}
-                      {/* Tempo round rule: 1 playlist (mix) or 5 (columns) */}
-                      {r.playlistCount !== 1 && r.playlistCount !== 5 ? ' · needs 1 or 5' : ''}
+                      {(() => {
+                        const layout =
+                          r.poolLayout === 'columns' || r.poolLayout === 'one_list'
+                            ? r.poolLayout
+                            : r.playlistCount === 5
+                              ? 'columns'
+                              : 'one_list';
+                        if (layout === 'columns' && r.playlistCount !== 5) {
+                          return ' · five columns needs 5 playlists';
+                        }
+                        if (layout === 'one_list' && r.playlistCount > 12) {
+                          return ' · one list allows 12 playlists';
+                        }
+                        if (layout === 'one_list' && r.playlistCount > 1) return ' · one list';
+                        if (layout === 'columns') return ' · five columns';
+                        return '';
+                      })()}
                       {(r.songCount ?? 0) > 0 ? ` · ${r.songCount} songs` : ''}
                       {(r.songCount ?? 0) >= 50 && (r.songCount ?? 0) < 75 ? (
                         <span className="host-round-timeline__pool-nudge">

@@ -34,6 +34,7 @@ function minBingoPoolTracksForRound(
   hostDefaultFreeSpace: boolean,
   playlistCount: number,
   listedOnSpotify: number,
+  oneListRequireMin?: number | null,
 ): number {
   const layout =
     round.poolLayout === 'columns' || round.poolLayout === 'one_list'
@@ -45,6 +46,7 @@ function minBingoPoolTracksForRound(
   if (layout === 'columns') return (round.savedMixSnapshot?.columnSongs ?? 15) * 5;
   if (round.savedMixSnapshot?.listSongMin) return round.savedMixSnapshot.listSongMin;
   if (round.savedMixSnapshot?.mixGeometry === '1x75') return 75;
+  if (oneListRequireMin != null && oneListRequireMin > 0) return oneListRequireMin;
   if (playlistCount === 1 && round.bingoPattern === 'full_card' && listedOnSpotify >= 75) return 75;
   return fs ? 24 : 25;
 }
@@ -109,6 +111,8 @@ interface RoundPlannerProps<TRound extends RoundPlannerRound = RoundPlannerRound
   onOpenConnection?: () => void;
   gameState: 'waiting' | 'playing' | 'ended';
   hostDefaultFreeSpace: boolean;
+  /** When set, a one-list round must reach this many different songs. */
+  oneListRequireMin?: number | null;
   savedCustomPatterns: SavedCustomPattern[];
   onUpdateRoundBingo: (roundIndex: number, patch: RoundBucketBingoPatch) => void;
   /** After rename/delete of a saved custom shape in Card setup. */
@@ -194,6 +198,7 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
   onOpenConnection,
   gameState,
   hostDefaultFreeSpace,
+  oneListRequireMin = null,
   savedCustomPatterns,
   onUpdateRoundBingo,
   onSavedCustomPatternsChange,
@@ -511,11 +516,20 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
     Boolean(focused.savedMixSnapshot?.songs?.length) &&
     poolCount > 0 &&
     poolCount !== focused.savedMixSnapshot!.songs.length;
+  const focusedLayout =
+    focused.poolLayout === 'columns' || focused.poolLayout === 'one_list'
+      ? focused.poolLayout
+      : playlistIds.length === 5
+        ? 'columns'
+        : 'one_list';
+  const playlistStructureOk =
+    focusedLayout === 'columns' ? playlistIds.length === 5 : playlistIds.length >= 1 && playlistIds.length <= 12;
   const minRequired = minBingoPoolTracksForRound(
     focused,
     hostDefaultFreeSpace,
     playlistIds.length,
     listedOnSpotify,
+    focused.savedMixSnapshot?.listSongMin != null ? null : oneListRequireMin,
   );
   const isInsufficient = poolCount > 0 && poolCount < minRequired;
   const roundPlaylistRows = playlistIds
@@ -1010,17 +1024,16 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
         {focused.songCount > 0 || focusedPoolTrackCount > 0 ? (
           <div className="round-planner-bucket__meta">
             {playlistIds.length} playlist{playlistIds.length !== 1 ? 's' : ''}
-            {playlistIds.length === 1 ? (
-              <span className="round-planner-bucket__meta-muted"> (Round Mix)</span>
-            ) : playlistIds.length === 5 ? (
-              <span className="round-planner-bucket__meta-muted"> (Column mode · one per card column)</span>
+            {focusedLayout === 'columns' && playlistIds.length === 5 ? (
+              <span className="round-planner-bucket__meta-muted"> (Five columns)</span>
+            ) : focusedLayout === 'one_list' && playlistStructureOk ? (
+              <span className="round-planner-bucket__meta-muted"> (One list)</span>
             ) : playlistIds.length > 0 ? (
               <span className="round-planner-bucket__meta-warn">
                 {' '}
-                · rounds need 1 or 5 playlists —{' '}
-                {playlistIds.length < 5
-                  ? `add ${5 - playlistIds.length} more or remove ${playlistIds.length - 1}`
-                  : `remove ${playlistIds.length - 5}`}
+                · {focusedLayout === 'columns'
+                  ? 'five columns needs 5 playlists'
+                  : 'one list allows up to 12 playlists'}
               </span>
             ) : null}
             {poolCount > 0 ? (
@@ -1053,9 +1066,7 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
                   </span>
                 ) : null}
               </span>
-            ) : poolCount >= minRequired &&
-              (playlistIds.length === 1 || playlistIds.length === 5) ? (
-              // "ready" requires BOTH valid playlist structure (1 or 5) and enough card-ready tracks.
+            ) : poolCount >= minRequired && playlistStructureOk ? (
               <span className="round-planner-bucket__meta-ok"> · ready</span>
             ) : null}
             {poolCount > 0 &&

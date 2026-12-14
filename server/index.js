@@ -8042,10 +8042,13 @@ io.on('connection', (socket) => {
         room.finalizedSongOrder = null;
         room.finalizedSongs = null;
         room.freeSpaceEnabled = false;
+        const poolError = room.bingoPoolError;
+        room.bingoPoolError = null;
         socket.emit('finalize-mix-failed', {
           code: 'bingo_generation_failed',
           message:
-            'Could not build the bingo pool or deal cards. A one-list round needs enough unique songs for its length, and five columns need that many unique songs in each playlist. Host-only rooms can Save after the pool builds — if this keeps failing, reload playlists and try again.',
+            poolError ||
+            'Could not build the bingo pool or deal cards. Check that each playlist has enough different songs for this round’s length.',
         });
         return;
       }
@@ -13164,8 +13167,10 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
     }
 
     let mode = 'fallback';
+    let oneListHave = 0;
     if (!wantColumns) {
       const blended = dedupeSongsForOneList(perListUnique.flatMap((pl) => pl.songs || []));
+      oneListHave = blended.length;
       if (blended.length >= listMin) mode = '1x75';
     } else if (
       perListGloballyUnique.length === 5 &&
@@ -13176,12 +13181,16 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
 
     if ((wantColumns && mode !== '5x15') || (!wantColumns && mode !== '1x75')) {
       const message = wantColumns
-        ? `Each column playlist needs ${columnSlots} unique songs.`
-        : `This one-list round needs at least ${listMin} unique songs.`;
+        ? `Each column playlist needs ${columnSlots} different songs.`
+        : oneListHave < listMin && listMin > 25
+          ? `This one-list round has ${oneListHave} different songs. Settings asks for ${listMin}. Uncheck “Require this many” to play this shorter blend, or add songs.`
+          : `This one-list round has ${oneListHave} different songs. It needs at least ${listMin}.`;
       console.error(`❌ ${message}`);
+      if (roomForSizes) roomForSizes.bingoPoolError = message;
       io.to(roomId).emit('bingo-card-error', {
         message,
         required: wantColumns ? columnSlots * 5 : listMin,
+        available: wantColumns ? undefined : oneListHave,
       });
       return false;
     }
@@ -13333,8 +13342,13 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
         base = properShuffle(dedupeSongsForOneList(perListUnique.flatMap((pl) => pl.songs || []))).slice(0, listCap);
       }
       if (base.length < listMin) {
-        const message = `This one-list round needs at least ${listMin} unique songs. Only ${base.length} are in the pool.`;
+        const message =
+          listMin > 25
+            ? `This one-list round has ${base.length} different songs. Settings asks for ${listMin}. Uncheck “Require this many” to play this shorter blend, or add songs.`
+            : `This one-list round has ${base.length} different songs. It needs at least ${listMin}.`;
         console.error(`❌ ${message}`);
+        const roomShort = rooms.get(roomId);
+        if (roomShort) roomShort.bingoPoolError = message;
         io.to(roomId).emit('bingo-card-error', { message, required: listMin, available: base.length });
         return false;
       }

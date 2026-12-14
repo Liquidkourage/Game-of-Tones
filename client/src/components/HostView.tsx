@@ -12458,7 +12458,7 @@ const HostView: React.FC = () => {
 
     if (eligible.length === 0) {
       if (needsFix.length > 0) {
-        showToast(`Need 1 or 5 playlists before saving: ${needsFix.join(', ')}`, 'warn');
+        showToast(`Fix the playlist count before saving: ${needsFix.join(', ')}`, 'warn');
         return;
       }
       onHostGlassNav('game');
@@ -12507,7 +12507,7 @@ const HostView: React.FC = () => {
     }
     if (needsFix.length > 0) {
       showToast(
-        `Saved ${savedCount} round${savedCount === 1 ? '' : 's'} — skipped ${needsFix.join(', ')} (need 1 or 5 playlists).`,
+        `Saved ${savedCount} round${savedCount === 1 ? '' : 's'} — skipped ${needsFix.join(', ')} (playlist count does not match that round’s layout).`,
         'warn',
       );
     } else {
@@ -14226,6 +14226,7 @@ const HostView: React.FC = () => {
         onOpenConnection={() => setShowConnectionModal(true)}
         gameState={gameState}
         hostDefaultFreeSpace={freeSpaceEnabled}
+        oneListRequireMin={listSongsOff ? null : listSongs}
         savedCustomPatterns={savedCustomPatterns}
         onUpdateRoundBingo={handleUpdateRoundBingoFields}
         onSavedCustomPatternsChange={(next) => {
@@ -16047,7 +16048,12 @@ const HostView: React.FC = () => {
         name: r.name,
         status: r.status,
         playlistCount: r.playlistIds?.length ?? 0,
-        songCount: r.songCount ?? 0,
+        songCount: (() => {
+          if (index !== currentRoundIndex) return r.songCount ?? 0;
+          const loaded = getBingoPoolTrackCountForRound(index);
+          return loaded > 0 ? loaded : r.songCount ?? 0;
+        })(),
+        poolLayout: r.poolLayout,
         playlistNames: (r.playlistNames || []).map((n) =>
           stripTitleFlagPrefix(String(n || ''), titleFlagStripList),
         ),
@@ -16058,7 +16064,7 @@ const HostView: React.FC = () => {
         isSelected: index === roundBuilderFocusIndex,
         prize: typeof r.prize === 'string' && r.prize.trim() ? r.prize.trim() : undefined,
       })),
-    [eventRounds, currentRoundIndex, roundBuilderFocusIndex, titleFlagStripList],
+    [eventRounds, currentRoundIndex, roundBuilderFocusIndex, titleFlagStripList, getBingoPoolTrackCountForRound],
   );
 
   const roundTimelineSummary = useMemo(() => {
