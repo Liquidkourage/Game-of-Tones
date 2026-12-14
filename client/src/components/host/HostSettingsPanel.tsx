@@ -147,6 +147,11 @@ type HostSettingsPanelProps = {
   /** Opt-in auto Spotify "Played" playlist at round end. */
   autoCreatePlayedSpotifyPlaylist: boolean;
   onAutoCreatePlayedSpotifyPlaylistChange: (v: boolean) => void;
+  preferCleanRecordings: boolean;
+  onPreferCleanRecordingsChange: (v: boolean) => void;
+  onFindCleanRecordings: () => void;
+  findCleanBusy: boolean;
+  findCleanDisabled: boolean;
 };
 
 const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
@@ -192,6 +197,11 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   onGameLayoutChange,
   autoCreatePlayedSpotifyPlaylist,
   onAutoCreatePlayedSpotifyPlaylistChange,
+  preferCleanRecordings,
+  onPreferCleanRecordingsChange,
+  onFindCleanRecordings,
+  findCleanBusy,
+  findCleanDisabled,
 }) => {
   const lettersIncomplete = bingoColumnLetters.length > 0 && bingoColumnLetters.length < 5;
   const letterRevealEnabled = publicDisplayTitleRevealMode === 'letter';
@@ -412,6 +422,35 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
               />
               <span>Require this many</span>
             </label>
+          </div>
+        </div>
+
+        <div className="host-settings-cockpit__row">
+          <span className="host-settings-cockpit__label">Clean versions</span>
+          <div className="host-settings-cockpit__controls">
+            <label
+              className="host-settings-cockpit__toggle"
+              title="Before a round starts, look up clean recordings for explicit songs. You confirm the list. Accepted swaps are remembered on this host."
+            >
+              <input
+                type="checkbox"
+                className="host-control-checkbox"
+                checked={preferCleanRecordings}
+                onChange={(e) => onPreferCleanRecordingsChange(e.target.checked)}
+              />
+              <span>Prefer clean recordings</span>
+            </label>
+            {preferCleanRecordings ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={findCleanDisabled || findCleanBusy}
+                onClick={onFindCleanRecordings}
+                style={{ minHeight: 44 }}
+              >
+                {findCleanBusy ? 'Looking…' : 'Find clean versions'}
+              </button>
+            ) : null}
           </div>
         </div>
 

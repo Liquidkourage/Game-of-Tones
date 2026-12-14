@@ -165,6 +165,12 @@ import {
   roundPoolLayout,
   type RoundPoolLayout,
 } from '../utils/poolSizeSettings';
+import {
+  applyCleanEditProposals,
+  loadRememberedCleanSwaps,
+  saveRememberedCleanSwaps,
+  type CleanEditProposal,
+} from '../utils/cleanEditSwaps';
 import { getYoutubeHostPlaybackChannelName } from '../utils/youtubeHostPlaybackChannel';
 import { applyPlaylistIdOrder, sortRoundPlaylistsByBingoColumns } from '../utils/roundPlaylistOrder';
 import { shuffleSongs } from '../utils/shuffleSongs';
@@ -192,6 +198,7 @@ import { acquireHostRoomSocket, scheduleReleaseHostRoomSocket } from '../utils/h
 import HostPlayersPanel from './host/HostPlayersPanel';
 import HostRequestsPanel from './host/HostRequestsPanel';
 import HostSettingsPanel from './host/HostSettingsPanel';
+import CleanEditReview from './host/CleanEditReview';
 import HostPreShowChecklist, { type PreShowCheckItem } from './host/HostPreShowChecklist';
 import HostRoundTimeline from './host/HostRoundTimeline';
 import HostNightBoardPanel from './host/HostNightBoardPanel';
@@ -462,6 +469,10 @@ function normalizeSyncedSongForHost(song: any): Song | null {
     youtubeMusic: song.youtubeMusic === true,
     sourcePlaylistId: song.sourcePlaylistId != null ? String(song.sourcePlaylistId) : undefined,
     sourcePlaylistName: typeof song.sourcePlaylistName === 'string' ? song.sourcePlaylistName : undefined,
+    ...(song.cleanEditPlayback === 'album' ? { cleanEditPlayback: 'album' as const } : {}),
+    ...(typeof song.spotifyTrackName === 'string' ? { spotifyTrackName: song.spotifyTrackName } : {}),
+    ...(typeof song.spotifyTrackArtist === 'string' ? { spotifyTrackArtist: song.spotifyTrackArtist } : {}),
+    ...(typeof song.albumId === 'string' ? { albumId: song.albumId, spotifyContextAlbumId: song.albumId } : {}),
     originPlaylistName:
       typeof song.originPlaylistName === 'string' && song.originPlaylistName.trim() !== ''
         ? song.originPlaylistName.trim()
@@ -726,6 +737,12 @@ interface Song {
   youtubeRawTitle?: string;
   /** Canonical title/artist from optional iTunes pass + disk cache at finalize. */
   catalogDisplayVerified?: boolean;
+  /** Play this clean edit from its album. The source playlist does not contain that recording. */
+  cleanEditPlayback?: 'album';
+  /** Spotify's title for the recording that actually plays, when the card keeps another name. */
+  spotifyTrackName?: string;
+  spotifyTrackArtist?: string;
+  replacedExplicitId?: string;
 }
 
 interface EventRound {
@@ -995,6 +1012,10 @@ function cloneSongForSnapshot(s: Song): Song {
     spotifyContextPlaylistId: s.spotifyContextPlaylistId,
     albumId: s.albumId,
     spotifyContextAlbumId: s.spotifyContextAlbumId,
+    cleanEditPlayback: s.cleanEditPlayback,
+    spotifyTrackName: s.spotifyTrackName,
+    spotifyTrackArtist: s.spotifyTrackArtist,
+    replacedExplicitId: s.replacedExplicitId,
     youtubeRawTitle: s.youtubeRawTitle,
     catalogDisplayVerified: s.catalogDisplayVerified,
   };
@@ -2086,6 +2107,10 @@ const HostView: React.FC = () => {
   const [columnSongsOff, setColumnSongsOff] = useState(false);
   const [listSongs, setListSongs] = useState(75);
   const [listSongsOff, setListSongsOff] = useState(true);
+  const [preferCleanRecordings, setPreferCleanRecordings] = useState(false);
+  const [cleanEditBusy, setCleanEditBusy] = useState(false);
+  const [cleanEditReview, setCleanEditReview] = useState<CleanEditProposal[] | null>(null);
+  const [cleanEditRateLimited, setCleanEditRateLimited] = useState(false);
   const [gameLayout, setGameLayout] = useState<GameLayout>('classic');
 
   // Handler to update public display font size
@@ -13354,6 +13379,7 @@ const HostView: React.FC = () => {
       if (typeof p.columnSongsOff === 'boolean') setColumnSongsOff(p.columnSongsOff);
       if (p.listSongs != null) setListSongs(p.listSongs);
       if (typeof p.listSongsOff === 'boolean') setListSongsOff(p.listSongsOff);
+      if (typeof p.preferCleanRecordings === 'boolean') setPreferCleanRecordings(p.preferCleanRecordings);
       if (p.gameLayout != null) setGameLayout(p.gameLayout);
     };
     apply(loadHostPreferences(hostId));
@@ -13404,6 +13430,7 @@ const HostView: React.FC = () => {
       columnSongsOff,
       listSongs,
       listSongsOff,
+      preferCleanRecordings,
       gameLayout,
     };
     saveHostPreferences(hostAccount.id, prefs);
@@ -13457,8 +13484,123 @@ const HostView: React.FC = () => {
     columnSongsOff,
     listSongs,
     listSongsOff,
+    preferCleanRecordings,
     gameLayout,
   ]);
+
+  const findCleanRecordings = useCallback(() => {
+    if (!socket || !roomId) {
+      showToast('Open a room first.', 'info');
+      return;
+    }
+    if (gameState === 'playing') {
+      showToast('Finish the live round first. A round that is already playing stays as it is.', 'info');
+      return;
+    }
+    const songs = (finalizedOrder && finalizedOrder.length > 0 ? finalizedOrder : songList).filter(
+      (song) => song && song.id,
+    );
+    if (!songs.some((song) => song.explicit === true)) {
+      showToast('This loaded round has no explicit songs to swap.', 'info');
+      return;
+    }
+    setCleanEditBusy(true);
+    const onFound = (payload: {
+      ok?: boolean;
+      message?: string;
+      proposals?: CleanEditProposal[];
+      rateLimited?: boolean;
+    }) => {
+      window.clearTimeout(timeoutId);
+      setCleanEditBusy(false);
+      if (!payload?.ok) {
+        showToast(payload?.message || 'Could not look up clean recordings.', 'warn');
+        return;
+      }
+      const remembered = hostAccount?.id ? loadRememberedCleanSwaps(hostAccount.id) : {};
+      const proposals = (payload.proposals || []).map((row) => {
+        const prior = remembered[row.fromId];
+        if (row.confidence === 'none' && prior?.match) {
+          return { ...prior, fromName: row.fromName, fromArtist: row.fromArtist, confidence: 'high' as const };
+        }
+        return row;
+      });
+      setCleanEditRateLimited(payload.rateLimited === true);
+      setCleanEditReview(proposals);
+    };
+    const timeoutId = window.setTimeout(() => {
+      socket.off('clean-edits-found', onFound);
+      setCleanEditBusy((busy) => {
+        if (busy) showToast('The clean-recording lookup took too long. Try again in a moment.', 'warn');
+        return false;
+      });
+    }, 45000);
+    socket.once('clean-edits-found', onFound);
+    socket.emit('find-clean-edits', {
+      roomId,
+      songs: songs.map((song) => ({
+        id: song.id,
+        name: song.name,
+        artist: song.artist,
+        explicit: song.explicit === true,
+        duration_ms: song.duration,
+      })),
+    });
+  }, [socket, roomId, gameState, finalizedOrder, songList, hostAccount?.id, showToast]);
+
+  const useCleanRecordings = useCallback(
+    async (selected: CleanEditProposal[]) => {
+      const base = finalizedOrder && finalizedOrder.length > 0 ? finalizedOrder : songList;
+      const swapped = applyCleanEditProposals(base, selected);
+      if (hostAccount?.id) {
+        const remembered = loadRememberedCleanSwaps(hostAccount.id);
+        for (const row of selected) {
+          if (row.match) remembered[row.fromId] = row;
+        }
+        saveRememberedCleanSwaps(hostAccount.id, remembered);
+      }
+      const roundIndex = currentRoundIndexRef.current;
+      const round = roundIndex >= 0 ? eventRoundsRef.current[roundIndex] : null;
+      const lockedOrder = round?.savedMixSnapshot
+        ? applyCleanEditProposals(round.savedMixSnapshot.playOrder || round.savedMixSnapshot.songs, selected)
+        : null;
+      if (round?.savedMixSnapshot && lockedOrder) {
+        const snapSongs = applyCleanEditProposals(round.savedMixSnapshot.songs, selected);
+        setEventRounds((prev) => {
+          if (roundIndex < 0 || roundIndex >= prev.length || !prev[roundIndex]?.savedMixSnapshot) return prev;
+          const next = [...prev];
+          next[roundIndex] = {
+            ...next[roundIndex],
+            songCount: snapSongs.length,
+            savedMixSnapshot: {
+              ...next[roundIndex].savedMixSnapshot!,
+              songs: snapSongs,
+              playOrder: lockedOrder,
+            },
+          };
+          return next;
+        });
+      }
+      setCleanEditBusy(true);
+      const ok = await finalizeMix({
+        songListOverride: swapped,
+        ...(round?.savedMixSnapshot && round.id && lockedOrder
+          ? { savedRoundId: round.id, lockedPlayOrder: lockedOrder }
+          : {}),
+      });
+      setCleanEditBusy(false);
+      if (ok) {
+        setCleanEditReview(null);
+        showToast(
+          `Using ${selected.length} clean recording${selected.length === 1 ? '' : 's'} in this round.`,
+          'info',
+        );
+      } else {
+        showToast('Those clean recordings were not applied. This round is unchanged.', 'warn');
+      }
+    },
+    [finalizedOrder, songList, hostAccount?.id, finalizeMix, showToast],
+  );
 
   /** Sync venue Jam mode to server when pref or socket changes. */
   useEffect(() => {
@@ -16891,7 +17033,21 @@ const HostView: React.FC = () => {
                 onGameLayoutChange={(v) => setGameLayout(normalizeGameLayout(v))}
                 autoCreatePlayedSpotifyPlaylist={autoCreatePlayedSpotifyPlaylist}
                 onAutoCreatePlayedSpotifyPlaylistChange={setAutoCreatePlayedSpotifyPlaylist}
+                preferCleanRecordings={preferCleanRecordings}
+                onPreferCleanRecordingsChange={setPreferCleanRecordings}
+                onFindCleanRecordings={findCleanRecordings}
+                findCleanBusy={cleanEditBusy}
+                findCleanDisabled={gameState === 'playing' || !roomId}
               />
+              {cleanEditReview ? (
+                <CleanEditReview
+                  proposals={cleanEditReview}
+                  rateLimited={cleanEditRateLimited}
+                  busy={cleanEditBusy}
+                  onCancel={() => setCleanEditReview(null)}
+                  onUse={(selected) => void useCleanRecordings(selected)}
+                />
+              ) : null}
               </div>
             ) : null}
 

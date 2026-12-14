@@ -31,6 +31,7 @@ const playerAchievements = require('./playerAchievements');
 const songAliasesStore = require('./songAliases');
 const fiveByFifteenAssign = require('./fiveByFifteenAssign');
 const poolSizeSettings = require('./game/poolSizeSettings');
+const cleanEditMatch = require('./game/cleanEditMatch');
 const venueLogoCache = require('./venueLogoCache');
 const playerAvatarStore = require('./playerAvatarStore');
 const credentialCrypto = require('./credentialCrypto');
@@ -7743,6 +7744,120 @@ io.on('connection', (socket) => {
   });
 
   // Start game
+  socket.on('find-clean-edits', async (data) => {
+    const roomId = data && data.roomId != null ? String(data.roomId) : '';
+    const room = rooms.get(roomId);
+    if (!room || !participantIdentity.requireHost(socket, room)) {
+      socket.emit('clean-edits-found', { ok: false, message: 'Only the host can look for clean recordings.' });
+      return;
+    }
+    if (room.gameState === 'playing' || room.gameState === 'paused_for_verification') {
+      socket.emit('clean-edits-found', {
+        ok: false,
+        message: 'Wait until the live round is over. A round that is already playing stays as it is.',
+      });
+      return;
+    }
+    const uid = socket.hostUserId != null ? Number(socket.hostUserId) : null;
+    const spotify = uid != null ? multiTenantSpotify.getService(`user_${uid}`) : null;
+    const songs = Array.isArray(data?.songs) ? data.songs.slice(0, 80) : [];
+    const explicitSongs = songs.filter((song) => song && song.explicit === true && song.id && song.name);
+    const proposals = [];
+    const claimed = new Set(songs.map((song) => (song && song.id != null ? String(song.id) : '')).filter(Boolean));
+    const needsSearch = [];
+    for (const song of explicitSongs) {
+      const localPool = songs.filter((other) => other && String(other.id) !== String(song.id) && other.explicit !== true);
+      const local = cleanEditMatch.pickBestCleanCandidate(song, localPool);
+      if (local && local.confidence === 'high' && !claimed.has(String(local.song.id))) {
+        claimed.add(String(local.song.id));
+        proposals.push({
+          fromId: String(song.id),
+          fromName: String(song.name || ''),
+          fromArtist: String(song.artist || ''),
+          confidence: 'high',
+          source: 'pool',
+          match: {
+            id: String(local.song.id),
+            name: String(local.song.name || ''),
+            artist: String(local.song.artist || ''),
+          },
+        });
+      } else {
+        needsSearch.push(song);
+      }
+    }
+    let rateLimited = false;
+    const SEARCH_CAP = 30;
+    for (let i = 0; i < needsSearch.length; i++) {
+      const song = needsSearch[i];
+      if (rateLimited || i >= SEARCH_CAP || !spotify) {
+        proposals.push({
+          fromId: String(song.id),
+          fromName: String(song.name || ''),
+          fromArtist: String(song.artist || ''),
+          confidence: 'none',
+          reason: !spotify ? 'no_spotify' : rateLimited ? 'rate_limit' : 'not_checked',
+        });
+        continue;
+      }
+      const query = cleanEditMatch.cleanSearchQuery(song);
+      if (!query) {
+        proposals.push({
+          fromId: String(song.id),
+          fromName: String(song.name || ''),
+          fromArtist: String(song.artist || ''),
+          confidence: 'none',
+          reason: 'no_match',
+        });
+        continue;
+      }
+      try {
+        const tracks = await spotify.searchTracksForSongRequest(query, 5, 0);
+        const picked = cleanEditMatch.pickBestCleanCandidate(song, tracks);
+        const albumId =
+          picked && typeof picked.song.albumId === 'string' && /^[A-Za-z0-9]{22}$/.test(picked.song.albumId)
+            ? picked.song.albumId
+            : '';
+        if (picked && albumId && !claimed.has(String(picked.song.id))) {
+          claimed.add(String(picked.song.id));
+          proposals.push({
+            fromId: String(song.id),
+            fromName: String(song.name || ''),
+            fromArtist: String(song.artist || ''),
+            confidence: picked.confidence,
+            source: 'spotify',
+            match: {
+              id: String(picked.song.id),
+              name: String(picked.song.name || ''),
+              artist: String(picked.song.artist || ''),
+              albumId,
+              duration_ms: Number(picked.song.duration_ms) || undefined,
+            },
+          });
+        } else {
+          proposals.push({
+            fromId: String(song.id),
+            fromName: String(song.name || ''),
+            fromArtist: String(song.artist || ''),
+            confidence: 'none',
+            reason: 'no_match',
+          });
+        }
+      } catch (error) {
+        if (spotify.isRateLimitError && spotify.isRateLimitError(error)) rateLimited = true;
+        proposals.push({
+          fromId: String(song.id),
+          fromName: String(song.name || ''),
+          fromArtist: String(song.artist || ''),
+          confidence: 'none',
+          reason: rateLimited ? 'rate_limit' : 'error',
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 280));
+    }
+    socket.emit('clean-edits-found', { ok: true, proposals, rateLimited });
+  });
+
   socket.on('finalize-mix', async (data) => {
     const { roomId, playlists, songList, freeSpace, savedRoundId, lockedPlayOrder } = data || {};
     routineServerLog('🎵 Finalizing mix for room:', roomId);
@@ -12283,6 +12398,9 @@ function isInternalPlaylistId(id) {
 /** Real Spotify playlist id on a deck song — used as context_uri so Windows Connect binds (URI-only often clears Now Playing). */
 function songSpotifyContextPlaylistId(song) {
   if (!song || song.youtubeMusic === true || song.appleMusic === true) return null;
+  // A confirmed clean edit is a different track and is usually not in the source playlist.
+  // Album context is the playback path that can start that recording. URI-only play is not.
+  if (song.cleanEditPlayback === 'album') return null;
   // Prefer explicit context (meta-rounds keep sourcePlaylistId as __requests__/__leftovers__).
   for (const key of ['spotifyContextPlaylistId', 'sourcePlaylistId']) {
     const id = song[key] != null ? String(song[key]).trim() : '';
@@ -12315,8 +12433,8 @@ function songSpotifyPlaybackOptions(song, extra = {}) {
   return {
     ...songSpotifyPlaybackContextOptions(song),
     expectedSong: {
-      name: song?.name || song?.customSongName || '',
-      artist: song?.artist || song?.artistName || '',
+      name: song?.spotifyTrackName || song?.name || song?.customSongName || '',
+      artist: song?.spotifyTrackArtist || song?.artist || song?.artistName || '',
     },
     ...extra,
   };

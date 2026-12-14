@@ -63,6 +63,11 @@ export type HostPreferencesV1 = {
    * Default false — host must opt in; manual export buttons still work.
    */
   autoCreatePlayedSpotifyPlaylist: boolean;
+  /**
+   * When true, the host can look up clean recordings for explicit songs before a round locks.
+   * Default false. Nothing swaps until the host accepts the list.
+   */
+  preferCleanRecordings: boolean;
 };
 
 export function normalizeGameLayout(raw: unknown, fallback: GameLayout = 'classic'): GameLayout {
@@ -120,6 +125,7 @@ export function defaultHostPreferences(): HostPreferencesV1 {
     listSongsOff: true,
     gameLayout: 'classic',
     autoCreatePlayedSpotifyPlaylist: false,
+    preferCleanRecordings: false,
   };
 }
 
@@ -183,6 +189,8 @@ export function sanitizeHostPreferences(raw: unknown): Partial<HostPreferencesV1
         typeof parsed.autoCreatePlayedSpotifyPlaylist === 'boolean'
           ? parsed.autoCreatePlayedSpotifyPlaylist
           : undefined,
+      preferCleanRecordings:
+        typeof parsed.preferCleanRecordings === 'boolean' ? parsed.preferCleanRecordings : undefined,
     };
 }
 
