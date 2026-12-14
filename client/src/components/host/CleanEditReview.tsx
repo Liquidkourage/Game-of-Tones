@@ -3,6 +3,7 @@ import type { CleanEditProposal } from '../../utils/cleanEditSwaps';
 
 type CleanEditReviewProps = {
   proposals: CleanEditProposal[];
+  roundLabel: string;
   rateLimited: boolean;
   busy: boolean;
   onCancel: () => void;
@@ -11,6 +12,7 @@ type CleanEditReviewProps = {
 
 const CleanEditReview: React.FC<CleanEditReviewProps> = ({
   proposals,
+  roundLabel,
   rateLimited,
   busy,
   onCancel,
@@ -65,8 +67,9 @@ const CleanEditReview: React.FC<CleanEditReviewProps> = ({
           Clean recordings
         </h2>
         <p style={{ margin: '0 0 14px', lineHeight: 1.4 }}>
+          {roundLabel ? `Checking ${roundLabel}. ` : ''}
           Checked songs replace the explicit version in this round. The card keeps the song name. The
-          speaker plays the clean recording. Nothing is swapped until you use the list.
+          speaker plays the clean recording.
         </p>
         {choosable.length === 0 ? (
           <p>No clean recording turned up for the explicit songs in this round.</p>

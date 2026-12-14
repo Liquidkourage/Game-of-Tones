@@ -1046,6 +1046,13 @@ function playbackOrderForSnapshot(snapshot: SavedRoundMixSnapshot): Song[] {
   return snapshotHasLockedPlayOrder(snapshot) ? snapshot.playOrder : snapshot.songs;
 }
 
+function labelForCleanEditRound(round: EventRound): string {
+  const names = (round.playlistNames || [])
+    .map((name) => playlistDisplayParts(name).title)
+    .filter(Boolean);
+  return names.length ? `${round.name} · ${names.join(' · ')}` : round.name;
+}
+
 /** Normalize title/artist for night-wide leftovers dedup (same song, different Spotify ids). */
 function normalizeTrackLabelForDedup(raw: string): string {
   return String(raw || '')
@@ -2110,6 +2117,8 @@ const HostView: React.FC = () => {
   const [preferCleanRecordings, setPreferCleanRecordings] = useState(false);
   const [cleanEditBusy, setCleanEditBusy] = useState(false);
   const [cleanEditReview, setCleanEditReview] = useState<CleanEditProposal[] | null>(null);
+  const [cleanEditRoundLabel, setCleanEditRoundLabel] = useState('');
+  const cleanEditRoundIndexRef = useRef<number>(-1);
   const [cleanEditRateLimited, setCleanEditRateLimited] = useState(false);
   const [gameLayout, setGameLayout] = useState<GameLayout>('classic');
 
@@ -13488,16 +13497,44 @@ const HostView: React.FC = () => {
     gameLayout,
   ]);
 
+  const songsForNextRoundCleanEdit = useCallback((): { round: EventRound | null; songs: Song[] } => {
+    const index = currentRoundIndexRef.current;
+    const rounds = eventRoundsRef.current;
+    const round = index >= 0 && index < rounds.length ? rounds[index] : null;
+    if (!round) return { round: null, songs: [] };
+    if (round.savedMixSnapshot?.songs?.length && roundSnapshotMatchesCurrentPlaylists(round)) {
+      return {
+        round,
+        songs: playbackOrderForSnapshot(round.savedMixSnapshot).filter((song) => song && song.id),
+      };
+    }
+    const roundKey = selectionPlaylistKey((round.playlistIds || []).map((id) => ({ id })));
+    const loaded = finalizedOrderRef.current;
+    if (loaded && loaded.length > 0 && finalizedOrderPlaylistKeyRef.current === roundKey) {
+      return { round, songs: loaded.filter((song) => song && song.id) };
+    }
+    return { round, songs: [] };
+  }, []);
+
   const findCleanRecordings = useCallback(() => {
     if (!socket || !roomId) {
       showToast('Open a room first.', 'info');
       return;
     }
-    const songs = (finalizedOrder && finalizedOrder.length > 0 ? finalizedOrder : songList).filter(
-      (song) => song && song.id,
-    );
+    const { round, songs } = songsForNextRoundCleanEdit();
+    if (!round) {
+      showToast('Set a round as next before looking for clean recordings.', 'info');
+      return;
+    }
+    if (!songs.length) {
+      showToast(
+        `${labelForCleanEditRound(round)} is next, but that mix is not loaded. Set it as next again, then try the check.`,
+        'info',
+      );
+      return;
+    }
     if (!songs.some((song) => song.explicit === true)) {
-      showToast('This loaded round has no explicit songs to swap.', 'info');
+      showToast(`${round.name} has no explicit songs to swap.`, 'info');
       return;
     }
     setCleanEditBusy(true);
@@ -13522,6 +13559,8 @@ const HostView: React.FC = () => {
         return row;
       });
       setCleanEditRateLimited(payload.rateLimited === true);
+      cleanEditRoundIndexRef.current = currentRoundIndexRef.current;
+      setCleanEditRoundLabel(round ? labelForCleanEditRound(round) : '');
       setCleanEditReview(proposals);
     };
     const timeoutId = window.setTimeout(() => {
@@ -13542,11 +13581,20 @@ const HostView: React.FC = () => {
         duration_ms: song.duration,
       })),
     });
-  }, [socket, roomId, finalizedOrder, songList, hostAccount?.id, showToast]);
+  }, [socket, roomId, songsForNextRoundCleanEdit, hostAccount?.id, showToast]);
 
   const useCleanRecordings = useCallback(
     async (selected: CleanEditProposal[]) => {
-      const base = finalizedOrder && finalizedOrder.length > 0 ? finalizedOrder : songList;
+      if (currentRoundIndexRef.current !== cleanEditRoundIndexRef.current) {
+        setCleanEditReview(null);
+        showToast('That check was for a different round. Nothing was changed.', 'info');
+        return;
+      }
+      const { songs: base } = songsForNextRoundCleanEdit();
+      if (!base.length) {
+        showToast('That round’s songs are not loaded. Nothing was changed.', 'warn');
+        return;
+      }
       const swapped = applyCleanEditProposals(base, selected);
       if (hostAccount?.id) {
         const remembered = loadRememberedCleanSwaps(hostAccount.id);
@@ -13595,8 +13643,12 @@ const HostView: React.FC = () => {
         showToast('Those clean recordings were not applied. This round is unchanged.', 'warn');
       }
     },
-    [finalizedOrder, songList, hostAccount?.id, finalizeMix, showToast],
+    [songsForNextRoundCleanEdit, hostAccount?.id, finalizeMix, showToast],
   );
+
+  useEffect(() => {
+    setCleanEditReview(null);
+  }, [currentRoundIndex]);
 
   /** Sync venue Jam mode to server when pref or socket changes. */
   useEffect(() => {
@@ -17038,6 +17090,7 @@ const HostView: React.FC = () => {
               {cleanEditReview ? (
                 <CleanEditReview
                   proposals={cleanEditReview}
+                  roundLabel={cleanEditRoundLabel}
                   rateLimited={cleanEditRateLimited}
                   busy={cleanEditBusy}
                   onCancel={() => setCleanEditReview(null)}
