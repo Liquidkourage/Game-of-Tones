@@ -48,11 +48,12 @@ function buildPerListUnique(
   });
 }
 
-const FIVE_BY_FIFTEEN_COLUMN_SLOTS = 15;
+const COLUMN_SLOT_DEFAULT = 15;
 
 function crossDedupFivePlaylistColumns(
   perListUnique: PerListColumn[],
   songOrderExtra: PoolSongLike[] = [],
+  columnSlots = COLUMN_SLOT_DEFAULT,
 ): {
   globallyUnique: PerListColumn[];
   insufficientWarnings: string[];
@@ -72,7 +73,7 @@ function crossDedupFivePlaylistColumns(
 
   const tryAdd = (index: number, song: PoolSongLike) => {
     if (!song?.id || globalSeen.has(song.id)) return false;
-    if (columnPools[index].length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) return false;
+    if (columnPools[index].length >= columnSlots) return false;
     globalSeen.add(song.id);
     columnPools[index].push(song);
     return true;
@@ -102,27 +103,27 @@ function crossDedupFivePlaylistColumns(
   while (progressed) {
     progressed = false;
     const needy = Array.from({ length: n }, (_, i) => i)
-      .filter((i) => columnPools[i].length < FIVE_BY_FIFTEEN_COLUMN_SLOTS)
+      .filter((i) => columnPools[i].length < columnSlots)
       .sort((a, b) => columnPools[a].length - columnPools[b].length);
     for (const index of needy) {
       for (const song of sourcesForColumn(index)) {
         if (tryAdd(index, song)) {
           progressed = true;
-          if (columnPools[index].length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) break;
+          if (columnPools[index].length >= columnSlots) break;
         }
       }
     }
   }
 
   const stillNeedy = () =>
-    Array.from({ length: n }, (_, i) => i).filter((i) => columnPools[i].length < FIVE_BY_FIFTEEN_COLUMN_SLOTS);
+    Array.from({ length: n }, (_, i) => i).filter((i) => columnPools[i].length < columnSlots);
 
   const remainingOptions = (index: number) =>
     sourcesForColumn(index).filter((s) => s?.id && !globalSeen.has(s.id)).length;
 
   for (const index of stillNeedy().sort((a, b) => remainingOptions(a) - remainingOptions(b))) {
     for (const song of sourcesForColumn(index)) {
-      if (columnPools[index].length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) break;
+      if (columnPools[index].length >= columnSlots) break;
       tryAdd(index, song);
     }
   }
@@ -131,15 +132,15 @@ function crossDedupFivePlaylistColumns(
   const globallyUnique = perListUnique.map((pl, index) => {
     const songs = columnPools[index];
     const inPlaylist = pl.songs.length;
-    if (songs.length < FIVE_BY_FIFTEEN_COLUMN_SLOTS) {
-      const shortage = FIVE_BY_FIFTEEN_COLUMN_SLOTS - songs.length;
-      if (inPlaylist < FIVE_BY_FIFTEEN_COLUMN_SLOTS) {
+    if (songs.length < columnSlots) {
+      const shortage = columnSlots - songs.length;
+      if (inPlaylist < columnSlots) {
         insufficientWarnings.push(
-          `Playlist "${pl.name || pl.id}" has only ${inPlaylist} track(s) in the mix (needs 15, short by ${FIVE_BY_FIFTEEN_COLUMN_SLOTS - inPlaylist}). Add more songs to this playlist or refetch.`,
+          `Playlist "${pl.name || pl.id}" has only ${inPlaylist} track(s) in the mix (needs ${columnSlots}, short by ${columnSlots - inPlaylist}). Add more songs to this playlist or refetch.`,
         );
       } else {
         insufficientWarnings.push(
-          `Playlist "${pl.name || pl.id}" could only get ${songs.length} of 15 globally unique column slots (${inPlaylist} in mix; ${shortage} short). Another column may be using overlapping tracks — add a few more unique songs to this playlist on Spotify.`,
+          `Playlist "${pl.name || pl.id}" could only get ${songs.length} of ${columnSlots} globally unique column slots (${inPlaylist} in mix; ${shortage} short). Another column may be using overlapping tracks — add a few more unique songs to this playlist on Spotify.`,
         );
       }
     }
@@ -150,67 +151,85 @@ function crossDedupFivePlaylistColumns(
 }
 
 /** Non-empty iff this five-playlist mix cannot satisfy 5×15 after cross-playlist dedup (matches server). */
+export type PoolPreviewOpts = {
+  poolLayout?: 'columns' | 'one_list';
+  columnSlots?: number;
+  listCap?: number;
+  listMin?: number;
+};
+
+function mergeUniqueSongs(groups: PerListColumn[]): PoolSongLike[] {
+  const map = new Map<string, PoolSongLike>();
+  for (const pl of groups) {
+    for (const s of pl.songs) {
+      if (s?.id && !map.has(s.id)) map.set(s.id, s);
+    }
+  }
+  return Array.from(map.values());
+}
+
 export function compute5x15InsufficientWarnings(
   playlists: Array<{ id: string; name?: string }>,
   allSongs: PoolSongLike[],
+  columnSlots = COLUMN_SLOT_DEFAULT,
 ): string[] {
   if (!Array.isArray(playlists) || playlists.length !== 5 || !Array.isArray(allSongs)) return [];
   const perListUnique = buildPerListUnique(playlists, allSongs);
-  return crossDedupFivePlaylistColumns(perListUnique, allSongs).insufficientWarnings;
+  return crossDedupFivePlaylistColumns(perListUnique, allSongs, columnSlots).insufficientWarnings;
 }
 
 export function computeEffectiveBingoPoolPreview(
   playlists: Array<{ id: string; name?: string }>,
   allSongs: PoolSongLike[],
+  opts?: PoolPreviewOpts,
 ): { pool: PoolSongLike[]; mode: '1x75' | '5x15' | 'fallback' } {
   if (!Array.isArray(playlists) || playlists.length === 0 || !Array.isArray(allSongs) || allSongs.length === 0) {
     return { pool: allSongs || [], mode: 'fallback' };
   }
 
+  const columnSlots = opts?.columnSlots ?? COLUMN_SLOT_DEFAULT;
+  const listCap = opts?.listCap ?? 75;
+  const listMin = opts?.listMin ?? listCap;
+  const layout =
+    opts?.poolLayout === 'columns' || opts?.poolLayout === 'one_list'
+      ? opts.poolLayout
+      : playlists.length === 5
+        ? 'columns'
+        : 'one_list';
+
   const perListUnique = buildPerListUnique(playlists, allSongs);
 
-  let perListGloballyUnique = perListUnique;
-
-  if (perListUnique.length === 5) {
-    const { globallyUnique, insufficientWarnings } = crossDedupFivePlaylistColumns(perListUnique, allSongs);
-    perListGloballyUnique = globallyUnique;
-    if (insufficientWarnings.length > 0) {
-      const map = new Map<string, PoolSongLike>();
-      for (const s of allSongs) {
-        if (s?.id && !map.has(s.id)) map.set(s.id, s);
-      }
-      return { pool: Array.from(map.values()), mode: 'fallback' };
-    }
+  if (layout === 'one_list') {
+    const merged = mergeUniqueSongs(perListUnique);
+    if (merged.length < listMin) return { pool: merged, mode: 'fallback' };
+    return { pool: merged.slice(0, listCap), mode: '1x75' };
   }
 
-  if (perListGloballyUnique.length === 1 && perListGloballyUnique[0].songs.length >= 75) {
-    const allowed = new Set(perListGloballyUnique[0].songs.map((s) => s.id));
-    const ordered = dedupePreserve(allSongs.filter((s) => allowed.has(s.id))).slice(0, 75);
-    return { pool: ordered, mode: '1x75' };
+  if (perListUnique.length !== 5) {
+    return { pool: mergeUniqueSongs(perListUnique), mode: 'fallback' };
   }
 
-  if (perListGloballyUnique.length === 5 && perListGloballyUnique.every((pl) => pl.songs.length >= 15)) {
-    const picks: PoolSongLike[] = [];
-    for (let col = 0; col < 5; col++) {
-      picks.push(...perListGloballyUnique[col].songs.slice(0, 15));
-    }
-    return { pool: picks, mode: '5x15' };
+  const { globallyUnique, insufficientWarnings } = crossDedupFivePlaylistColumns(
+    perListUnique,
+    allSongs,
+    columnSlots,
+  );
+  if (insufficientWarnings.length > 0 || !globallyUnique.every((pl) => pl.songs.length >= columnSlots)) {
+    return { pool: mergeUniqueSongs(perListUnique), mode: 'fallback' };
   }
-
-  const map = new Map<string, PoolSongLike>();
-  for (const pl of perListGloballyUnique) {
-    for (const s of pl.songs) {
-      if (!map.has(s.id)) map.set(s.id, s);
-    }
+  const picks: PoolSongLike[] = [];
+  for (let col = 0; col < 5; col++) {
+    picks.push(...globallyUnique[col].songs.slice(0, columnSlots));
   }
-  return { pool: Array.from(map.values()), mode: 'fallback' };
+  return { pool: picks, mode: '5x15' };
 }
 
-/** Songs that belong on cards / saved round / playback for this mix geometry (≤75 for 1×75 / 5×15). */
+/** Songs that belong on cards / saved round / playback for this mix geometry. */
 export function effectiveBingoPoolSongsForMix(
   playlists: Array<{ id: string; name?: string }>,
   songs: PoolSongLike[],
+  opts?: PoolPreviewOpts,
 ): { songs: PoolSongLike[]; mode: '1x75' | '5x15' | 'fallback' } {
-  const { pool, mode } = computeEffectiveBingoPoolPreview(playlists, songs);
+  const { pool, mode } = computeEffectiveBingoPoolPreview(playlists, songs, opts);
   return { songs: pool, mode };
 }

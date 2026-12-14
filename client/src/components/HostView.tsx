@@ -156,7 +156,15 @@ import {
   canonicalPlaylistIdForMatch,
   computeEffectiveBingoPoolPreview,
   effectiveBingoPoolSongsForMix,
+  type PoolPreviewOpts,
 } from '../utils/effectiveBingoPoolPreview';
+import {
+  playlistCountAllowed,
+  resolveColumnSongs,
+  resolveListSongs,
+  roundPoolLayout,
+  type RoundPoolLayout,
+} from '../utils/poolSizeSettings';
 import { getYoutubeHostPlaybackChannelName } from '../utils/youtubeHostPlaybackChannel';
 import { applyPlaylistIdOrder, sortRoundPlaylistsByBingoColumns } from '../utils/roundPlaylistOrder';
 import { shuffleSongs } from '../utils/shuffleSongs';
@@ -761,6 +769,12 @@ interface EventRound {
   /** Stamped when this event round completes (survives refresh; pairs with server roundWinners). */
   winnerName?: string;
   winnerAvatar?: string;
+  /**
+   * columns = five playlists, one per card column.
+   * one_list = blend every assigned playlist into one carousel pool.
+   * Omitted: five playlists mean columns, anything else means one list.
+   */
+  poolLayout?: RoundPoolLayout;
 }
 
 interface RoundPlayRecap {
@@ -834,32 +848,27 @@ function isMetaPlaylistId(id: unknown): boolean {
   return isLeftoversPlaylistId(id) || isRequestsPlaylistId(id);
 }
 
-/** Tempo round rule: a round uses exactly 1 playlist (Round Mix — one playlist supplies the whole
- *  bingo pool) or exactly 5 (Column mode — one playlist per card column). 0, 2–4, and 6+ are
- *  invalid: never silently merged, trimmed, or ignored. Enforced at add (cap at 5), Next gate,
- *  Save round, Start, finalize (client + server). */
-function isValidRoundPlaylistCount(count: number): boolean {
-  return count === 1 || count === 5;
+/** Five columns need exactly 5 playlists. One list blends 1–12. */
+function isValidRoundPlaylistCount(count: number, layout?: RoundPoolLayout | null): boolean {
+  const resolved = layout === 'columns' || layout === 'one_list' ? layout : roundPoolLayout(undefined, count);
+  return playlistCountAllowed(count, resolved);
 }
 
-const ROUND_PLAYLIST_RULE_HINT =
-  'Use 1 playlist for the whole round (Round Mix), or 5 playlists — one per card column.';
-
-function roundPlaylistCountError(count: number): string {
-  return `Rounds require either 1 playlist or 5 playlists. This round currently has ${count}. ${ROUND_PLAYLIST_RULE_HINT}`;
+function roundPlaylistCountError(count: number, layout?: RoundPoolLayout | null): string {
+  const resolved = layout === 'columns' || layout === 'one_list' ? layout : roundPoolLayout(undefined, count);
+  if (resolved === 'columns') {
+    return `Five columns needs exactly 5 playlists. This round has ${count}. Switch it to One list to blend a different number.`;
+  }
+  return `One list uses 1 to 12 playlists. This round has ${count}.`;
 }
 
 /** Mode-aware status line for assignment surfaces (structure only — track readiness is reported separately). */
-function roundPlaylistStructureCopy(count: number): string {
-  if (count === 0) return 'Add 1 playlist for a round mix, or 5 playlists for column mode.';
-  if (count === 1) return 'Round Mix · 1 playlist supplies the full bingo pool.';
-  if (count === 5) return 'Column mode · one playlist per card column.';
-  if (count < 5) {
-    return `${count} playlists assigned — add ${5 - count} more for column mode, or remove ${
-      count - 1 === 1 ? '1' : count - 1
-    } to use a single playlist.`;
-  }
-  return `${count} playlists assigned — rounds allow 1 or 5. Remove ${count - 5}.`;
+function roundPlaylistStructureCopy(count: number, layout?: RoundPoolLayout | null): string {
+  const resolved = layout === 'columns' || layout === 'one_list' ? layout : roundPoolLayout(undefined, count);
+  if (count === 0) return 'Add playlists. Five columns needs 5. One list can blend 2 or more.';
+  if (resolved === 'columns') return 'Five columns · one playlist per card column.';
+  if (count === 1) return 'One list · this playlist is the whole round.';
+  return `One list · ${count} playlists blended into one game.`;
 }
 
 /** Geometry implied by mix playlist layout when the snapshot was saved (informational + reload UX). */
@@ -875,6 +884,101 @@ interface SavedRoundMixSnapshot {
   randomStarts: 'none' | 'early' | 'random';
   /** Playlist ids at save time — live pool UI ignores snapshot when this differs from the bucket. */
   playlistIdsAtSave?: string[];
+  /** Layout locked at save. Missing on older snapshots. */
+  poolLayout?: RoundPoolLayout;
+  /** Songs per column locked at save. Missing means 15. */
+  columnSongs?: number;
+  /** One-list cap locked at save. Missing means 75. */
+  listSongs?: number;
+  /** One-list minimum locked at save. Missing means the card floor, so a short saved round is not forced to 75. */
+  listSongMin?: number;
+}
+
+function poolSizePayloadForRound(
+  round: EventRound | null | undefined,
+  prefs: {
+    columnSongs: number;
+    columnSongsOff: boolean;
+    listSongs: number;
+    listSongsOff: boolean;
+  },
+  freeSpace: boolean,
+): {
+  poolLayout: RoundPoolLayout;
+  columnSongSlots: number;
+  listSongCap: number;
+  listSongMin: number;
+} {
+  const count = round?.playlistIds?.length ?? 0;
+  const snap = round?.savedMixSnapshot;
+  const liveLayout = roundPoolLayout(round?.poolLayout, count);
+  const liveColumn = resolveColumnSongs({ ...prefs, freeSpace });
+  const liveList = resolveListSongs({ ...prefs, freeSpace });
+  if (snap && (snap.columnSongs != null || snap.listSongs != null || snap.poolLayout)) {
+    const slots = snap.columnSongs ?? 15;
+    const cap = snap.listSongs ?? 75;
+    const min = snap.listSongMin ?? (snap.mixGeometry === '1x75' ? cap : Math.min(cap, Math.max(24, snap.songs?.length || 25)));
+    return {
+      poolLayout: roundPoolLayout(snap.poolLayout ?? (snap.mixGeometry === '5x15' ? 'columns' : liveLayout), count),
+      columnSongSlots: slots,
+      listSongCap: cap,
+      listSongMin: Math.min(cap, Math.max(24, min)),
+    };
+  }
+  if (snap && (snap.mixGeometry === '5x15' || snap.mixGeometry === '1x75')) {
+    return {
+      poolLayout: snap.mixGeometry === '5x15' ? 'columns' : 'one_list',
+      columnSongSlots: 15,
+      listSongCap: 75,
+      listSongMin: snap.mixGeometry === '1x75' ? 75 : Math.min(75, Math.max(24, snap.songs?.length || 25)),
+    };
+  }
+  return {
+    poolLayout: liveLayout,
+    columnSongSlots: liveColumn.slots,
+    listSongCap: liveList.cap,
+    listSongMin: liveList.min,
+  };
+}
+
+function livePoolSizeForRound(
+  round: EventRound | null | undefined,
+  prefs: {
+    columnSongs: number;
+    columnSongsOff: boolean;
+    listSongs: number;
+    listSongsOff: boolean;
+  },
+  freeSpace: boolean,
+) {
+  const count = round?.playlistIds?.length ?? 0;
+  const column = resolveColumnSongs({ ...prefs, freeSpace });
+  const list = resolveListSongs({ ...prefs, freeSpace });
+  return {
+    poolLayout: roundPoolLayout(round?.poolLayout, count),
+    columnSongSlots: column.slots,
+    listSongCap: list.cap,
+    listSongMin: list.min,
+  };
+}
+
+function poolPreviewOptsForRound(
+  round: EventRound | null | undefined,
+  prefs: {
+    columnSongs: number;
+    columnSongsOff: boolean;
+    listSongs: number;
+    listSongsOff: boolean;
+  },
+  freeSpace: boolean,
+): PoolPreviewOpts {
+  const size = poolSizePayloadForRound(round, prefs, freeSpace);
+  return {
+    poolLayout: size.poolLayout,
+    columnSlots: size.columnSongSlots,
+    listCap: size.listSongCap,
+    listMin: size.listSongMin,
+  };
 }
 
 function cloneSongForSnapshot(s: Song): Song {
@@ -1200,18 +1304,31 @@ function songsForRoundFromFinalizedPool(round: EventRound, pool: Song[]): Song[]
   return out;
 }
 
-function deriveMixGeometryForSnapshot(playlists: Array<{ id: string }>, poolLen: number): SavedMixGeometry {
-  if (playlists.length === 5) return '5x15';
-  if (playlists.length === 1 && poolLen >= 75) return '1x75';
+function deriveMixGeometryForSnapshot(
+  playlists: Array<{ id: string }>,
+  poolLen: number,
+  layout?: RoundPoolLayout,
+): SavedMixGeometry {
+  const resolved = layout ?? roundPoolLayout(undefined, playlists.length);
+  if (resolved === 'columns' && playlists.length === 5) return '5x15';
+  if (resolved === 'one_list' && poolLen >= 24) return '1x75';
   return 'merged';
 }
 
 /** Same minimum track count as Save round / printable PDF eligibility for this round's free-center setting. */
 function eventRoundSnapshotMeetsSaveThreshold(round: EventRound, hostDefaultFreeSpace: boolean): boolean {
   const fs = round.freeSpaceEnabled !== undefined ? round.freeSpaceEnabled : hostDefaultFreeSpace;
-  const need = fs ? 24 : 25;
   const n = round.savedMixSnapshot?.songs?.length ?? 0;
-  return n >= need;
+  if (n <= 0) return false;
+  const layout = roundPoolLayout(
+    round.savedMixSnapshot?.poolLayout ?? round.poolLayout,
+    round.playlistIds?.length ?? 0,
+  );
+  if (layout === 'columns') return n >= (round.savedMixSnapshot?.columnSongs ?? 15) * 5;
+  const min =
+    round.savedMixSnapshot?.listSongMin ??
+    (round.savedMixSnapshot?.mixGeometry === '1x75' ? 75 : fs ? 24 : 25);
+  return n >= min;
 }
 
 /** Migrate stored JSON → EventRound[] (localStorage + Tempo cloud prep). */
@@ -1966,6 +2083,10 @@ const HostView: React.FC = () => {
   const [maxPlayerBingoCards, setMaxPlayerBingoCards] = useState(1);
   const [bingoWinPolicy, setBingoWinPolicy] = useState<BingoWinPolicy>('any_round');
   const [oneWinPerRound, setOneWinPerRound] = useState(false);
+  const [columnSongs, setColumnSongs] = useState(15);
+  const [columnSongsOff, setColumnSongsOff] = useState(false);
+  const [listSongs, setListSongs] = useState(75);
+  const [listSongsOff, setListSongsOff] = useState(true);
   const [gameLayout, setGameLayout] = useState<GameLayout>('classic');
 
   // Handler to update public display font size
@@ -6516,9 +6637,11 @@ const HostView: React.FC = () => {
       playlists = orderPlaylistsByRoundIds(playlists, round?.playlistIds);
     }
     if (!socket || playlists.length === 0) return false;
-    if (!isValidRoundPlaylistCount(playlists.length)) {
-      hostNotice(roundPlaylistCountError(playlists.length));
-      addLog(`Finalize blocked: ${playlists.length} playlists selected — rounds need 1 or 5.`, 'warn');
+    const layoutRound =
+      currentRoundIndexRef.current >= 0 ? eventRoundsRef.current[currentRoundIndexRef.current] : null;
+    if (!isValidRoundPlaylistCount(playlists.length, layoutRound?.poolLayout)) {
+      hostNotice(roundPlaylistCountError(playlists.length, layoutRound?.poolLayout));
+      addLog(`Finalize blocked: ${playlists.length} playlists for this round's layout.`, 'warn');
       return false;
     }
     const activeRoundForFs =
@@ -6595,7 +6718,11 @@ const HostView: React.FC = () => {
           return false;
         }
 
-        if (playlists.length === 5) {
+        const sizePrefs = { columnSongs, columnSongsOff, listSongs, listSongsOff };
+        const finalizeSize = opts?.savedRoundId
+          ? poolSizePayloadForRound(activeRoundForFs, sizePrefs, freeSpaceForPayload)
+          : livePoolSizeForRound(activeRoundForFs, sizePrefs, freeSpaceForPayload);
+        if (finalizeSize.poolLayout === 'columns') {
           const perListCounts = playlists.map((pl) => {
             const canon = canonicalPlaylistIdForMatch(String(pl.id));
             const n = listToSend.filter(
@@ -6603,13 +6730,14 @@ const HostView: React.FC = () => {
             ).length;
             return { name: pl.name, count: n };
           });
-          const trueShort = perListCounts.filter((p) => p.count < 15);
+          const needSlots = finalizeSize.columnSongSlots;
+          const trueShort = perListCounts.filter((p) => p.count < needSlots);
           if (trueShort.length > 0) {
             const warnings = trueShort.map(
               (p) =>
-                `Playlist "${p.name}" has only ${p.count} track(s) in the mix (needs 15). Reload playlists or check tags.`,
+                `Playlist "${p.name}" has only ${p.count} track(s) in the mix (needs ${needSlots}). Reload playlists or check tags.`,
             );
-            addLog('Finalize blocked: each of five playlists needs at least 15 tracks in the mix.', 'error');
+            addLog(`Finalize blocked: each column playlist needs at least ${needSlots} tracks in the mix.`, 'error');
             warnings.forEach((line) => addLog(`  ${line}`, 'warn'));
             setFiveByFifteenInsufficientModal({ variant: 'blocked', warnings });
             return false;
@@ -6721,11 +6849,16 @@ const HostView: React.FC = () => {
                 }
               : p,
           );
+          const sizeForServer = finalizeSize;
           socket.emit('finalize-mix', {
             roomId: roomId,
             playlists: playlistsForServer,
             songList: listToSend,
             freeSpace: freeSpaceForPayload,
+            poolLayout: sizeForServer.poolLayout,
+            columnSongSlots: sizeForServer.columnSongSlots,
+            listSongCap: sizeForServer.listSongCap,
+            listSongMin: sizeForServer.listSongMin,
             ...(opts?.savedRoundId
               ? {
                   savedRoundId: opts.savedRoundId,
@@ -7229,8 +7362,8 @@ const HostView: React.FC = () => {
     const startPlaylistCount = roundForStart
       ? roundForStart.playlistIds?.length ?? 0
       : playlistsForStart.length;
-    if (!isValidRoundPlaylistCount(startPlaylistCount)) {
-      hostNotice(roundPlaylistCountError(startPlaylistCount));
+    if (!isValidRoundPlaylistCount(startPlaylistCount, roundForStart?.poolLayout)) {
+      hostNotice(roundPlaylistCountError(startPlaylistCount, roundForStart?.poolLayout));
       return false;
     }
 
@@ -7416,6 +7549,11 @@ const HostView: React.FC = () => {
         savedRoundId: useSavedRoundPlayback ? roundForStart?.id : undefined,
         roundName: roundForStart?.name || `Round ${(currentRoundIndex ?? 0) + 1}`,
         prize: typeof roundForStart?.prize === 'string' ? roundForStart.prize.trim() : '',
+        ...poolSizePayloadForRound(
+          roundForStart,
+          { columnSongs, columnSongsOff, listSongs, listSongsOff },
+          !!freeSpaceForStart,
+        ),
         ...(ladderIsActiveClient(roundForStart?.patternPrizeLadder)
           ? { patternPrizeLadder: roundForStart!.patternPrizeLadder }
           : {}),
@@ -11148,6 +11286,7 @@ const HostView: React.FC = () => {
           | 'customMatchAnywhere'
           | 'prize'
           | 'patternPrizeLadder'
+          | 'poolLayout'
         >
       >,
     ) => {
@@ -11173,6 +11312,9 @@ const HostView: React.FC = () => {
         const r = prev[roundIndex];
         if (!r) return prev;
         let updated: EventRound = { ...r, ...patch };
+        if (patch.poolLayout && patch.poolLayout !== r.poolLayout) {
+          updated = { ...updated, savedMixSnapshot: undefined };
+        }
         if (Object.prototype.hasOwnProperty.call(patch, 'prize')) {
           // Don't trim while typing — trailing spaces are needed to enter the next word.
           const nextPrize =
@@ -11705,9 +11847,15 @@ const HostView: React.FC = () => {
           return;
         }
       }
-      // Tempo round rule: max 5 playlists (column mode). Never silently take a 6th.
-      if ((round.playlistIds?.length ?? 0) >= 5) {
-        showToast('This round already has 5 playlists. Remove one before adding another.', 'info');
+      const addLayout = roundPoolLayout(round.poolLayout, round.playlistIds?.length ?? 0);
+      const maxPlaylists = addLayout === 'columns' ? 5 : 12;
+      if ((round.playlistIds?.length ?? 0) >= maxPlaylists) {
+        showToast(
+          addLayout === 'columns'
+            ? 'Five columns uses 5 playlists. Switch this round to One list to blend more.'
+            : 'This round already has 12 playlists.',
+          'info',
+        );
         return;
       }
 
@@ -11724,7 +11872,9 @@ const HostView: React.FC = () => {
         songCount: round.songCount + tracks,
         status: round.status === 'unplanned' ? 'planned' : round.status,
       };
-      updated = sortRoundPlaylistsByBingoColumns(updated, playlistsForRoundPlanner);
+      if (roundPoolLayout(updated.poolLayout, updated.playlistIds.length) === 'columns') {
+        updated = sortRoundPlaylistsByBingoColumns(updated, playlistsForRoundPlanner);
+      }
       updated = clearSnapshotIfPlaylistsChanged(updated, round);
 
       setEventRounds((cur) => {
@@ -12037,8 +12187,8 @@ const HostView: React.FC = () => {
       return false;
     }
     const savePlaylistCount = (round0.playlistIds || []).length;
-    if (!isValidRoundPlaylistCount(savePlaylistCount)) {
-      hostNotice(roundPlaylistCountError(savePlaylistCount));
+    if (!isValidRoundPlaylistCount(savePlaylistCount, round0.poolLayout)) {
+      hostNotice(roundPlaylistCountError(savePlaylistCount, round0.poolLayout));
       return false;
     }
 
@@ -12083,7 +12233,9 @@ const HostView: React.FC = () => {
     }
 
     const blockIfFivePlaylistsTooShort = (listToSend: Song[]): boolean => {
-      if (mixRows.length !== 5) return true;
+      const saveLayout = roundPoolLayout(round0.poolLayout, mixRows.length);
+      if (saveLayout !== 'columns' || mixRows.length !== 5) return true;
+      const needSlots = resolveColumnSongs({ columnSongs, columnSongsOff, freeSpace: round0.freeSpaceEnabled ?? freeSpaceEnabled }).slots;
       const perListCounts = mixRows.map((pl) => {
         const canon = canonicalPlaylistIdForMatch(String(pl.id));
         const n = listToSend.filter(
@@ -12091,13 +12243,13 @@ const HostView: React.FC = () => {
         ).length;
         return { name: pl.name, count: n };
       });
-      const trueShort = perListCounts.filter((p) => p.count < 15);
+      const trueShort = perListCounts.filter((p) => p.count < needSlots);
       if (trueShort.length === 0) return true;
       const warnings = trueShort.map(
         (p) =>
-          `Playlist "${p.name}" has only ${p.count} track(s) in the mix (needs 15). Reload playlists or check tags.`,
+          `Playlist "${p.name}" has only ${p.count} track(s) in the mix (needs ${needSlots}). Reload playlists or check tags.`,
       );
-      addLog('Save round blocked: each of five playlists needs at least 15 tracks in the mix.', 'error');
+      addLog(`Save round blocked: each column playlist needs at least ${needSlots} tracks in the mix.`, 'error');
       warnings.forEach((line) => addLog(`  ${line}`, 'warn'));
       setFiveByFifteenInsufficientModal({ variant: 'blocked', warnings });
       return false;
@@ -12186,17 +12338,25 @@ const HostView: React.FC = () => {
       if (!r) return false;
 
       const roundScoped = songsForRoundFromFinalizedPool(r, pool).map(cloneSongForSnapshot);
+      const savePrefs = { columnSongs, columnSongsOff, listSongs, listSongsOff };
+      const saveFree = r.freeSpaceEnabled !== undefined ? r.freeSpaceEnabled : freeSpaceEnabled;
       const { songs: filtered, mode: poolMode } = effectiveBingoPoolSongsForMix(
         mixRows,
         roundScoped.length > 0 ? roundScoped : pool,
+        poolPreviewOptsForRound(r, savePrefs, saveFree),
       );
       const filteredSongs = filtered.map((s) => {
         const full =
           roundScoped.find((x) => x.id === s.id) || pool.find((x) => x.id === s.id);
         return cloneSongForSnapshot(full || (s as Song));
       });
-      const fs = r.freeSpaceEnabled !== undefined ? r.freeSpaceEnabled : freeSpaceEnabled;
-      const need = fs ? 24 : 25;
+      const fs = saveFree;
+      const saveSize = livePoolSizeForRound(r, savePrefs, fs);
+      const need = saveSize.poolLayout === 'columns' ? saveSize.columnSongSlots * 5 : saveSize.listSongMin;
+      if (saveSize.poolLayout === 'columns' && poolMode !== '5x15') {
+        hostNotice('Each column still needs enough unique songs. Add tracks or switch this round to One list.');
+        return false;
+      }
       if (filteredSongs.length < need) {
         const stalePoolHint =
           !isLiveRound && pool.length > 0 && filteredSongs.length === 0
@@ -12217,10 +12377,14 @@ const HostView: React.FC = () => {
         songs: filteredSongs,
         playOrder: shuffleSongsForLockedPlayOrder(filteredSongs),
         mixGeometry:
-          poolMode === '5x15' ? '5x15' : poolMode === '1x75' ? '1x75' : deriveMixGeometryForSnapshot(mixRows, filteredSongs.length),
+          poolMode === '5x15' ? '5x15' : poolMode === '1x75' ? '1x75' : deriveMixGeometryForSnapshot(mixRows, filteredSongs.length, saveSize.poolLayout),
         snippetLength,
         randomStarts,
         playlistIdsAtSave: [...(r.playlistIds || [])],
+        poolLayout: saveSize.poolLayout,
+        columnSongs: saveSize.columnSongSlots,
+        listSongs: saveSize.listSongCap,
+        listSongMin: saveSize.listSongMin,
       };
 
       setEventRounds((prev) => {
@@ -12284,7 +12448,7 @@ const HostView: React.FC = () => {
       }
       const n = (r.playlistIds || []).length;
       if (r.status === 'completed' || n === 0) return;
-      if (!isValidRoundPlaylistCount(n)) {
+      if (!isValidRoundPlaylistCount(n, r.poolLayout)) {
         needsFix.push(`${r.name} (${n} playlists)`);
         return;
       }
@@ -12358,8 +12522,8 @@ const HostView: React.FC = () => {
       hostNotice('Please select at least one playlist for this round first.');
       return;
     }
-    if (!isValidRoundPlaylistCount(round.playlistIds.length)) {
-      hostNotice(roundPlaylistCountError(round.playlistIds.length));
+    if (!isValidRoundPlaylistCount(round.playlistIds.length, round.poolLayout)) {
+      hostNotice(roundPlaylistCountError(round.playlistIds.length, round.poolLayout));
       return;
     }
 
@@ -12588,7 +12752,7 @@ const HostView: React.FC = () => {
     const isPlannedRound = (round: EventRound | undefined) =>
       !!round &&
       round.status === 'planned' &&
-      isValidRoundPlaylistCount((round.playlistIds || []).length);
+      isValidRoundPlaylistCount((round.playlistIds || []).length, round.poolLayout);
 
     const cur = currentRoundIndexRef.current;
     if (cur >= 0) {
@@ -13187,6 +13351,10 @@ const HostView: React.FC = () => {
       if (p.maxPlayerBingoCards != null) setMaxPlayerBingoCards(p.maxPlayerBingoCards);
       if (p.bingoWinPolicy != null) setBingoWinPolicy(p.bingoWinPolicy);
       if (typeof p.oneWinPerRound === 'boolean') setOneWinPerRound(p.oneWinPerRound);
+      if (p.columnSongs != null) setColumnSongs(p.columnSongs);
+      if (typeof p.columnSongsOff === 'boolean') setColumnSongsOff(p.columnSongsOff);
+      if (p.listSongs != null) setListSongs(p.listSongs);
+      if (typeof p.listSongsOff === 'boolean') setListSongsOff(p.listSongsOff);
       if (p.gameLayout != null) setGameLayout(p.gameLayout);
     };
     apply(loadHostPreferences(hostId));
@@ -13233,6 +13401,10 @@ const HostView: React.FC = () => {
       maxPlayerBingoCards,
       bingoWinPolicy,
       oneWinPerRound,
+      columnSongs,
+      columnSongsOff,
+      listSongs,
+      listSongsOff,
       gameLayout,
     };
     saveHostPreferences(hostAccount.id, prefs);
@@ -13282,6 +13454,10 @@ const HostView: React.FC = () => {
     maxPlayerBingoCards,
     bingoWinPolicy,
     oneWinPerRound,
+    columnSongs,
+    columnSongsOff,
+    listSongs,
+    listSongsOff,
     gameLayout,
   ]);
 
@@ -13378,10 +13554,25 @@ const HostView: React.FC = () => {
   }, [eventRounds, currentRoundIndex, roomId, hostAccount?.id, prepCloudHydrated]);
 
   /** Tracks shown in the host bingo pool list (finalized server order, or pre-finalize 1×75/5×15 preview). */
-  const bingoPoolPreview = useMemo(
-    () => computeEffectiveBingoPoolPreview(mixPlaylistSelection, songList),
-    [mixPlaylistSelection, songList],
-  );
+  const bingoPoolPreview = useMemo(() => {
+    const round = currentRoundIndex >= 0 ? eventRounds[currentRoundIndex] : null;
+    const fs = round?.freeSpaceEnabled !== undefined ? round.freeSpaceEnabled : freeSpaceEnabled;
+    return computeEffectiveBingoPoolPreview(
+      mixPlaylistSelection,
+      songList,
+      poolPreviewOptsForRound(round, { columnSongs, columnSongsOff, listSongs, listSongsOff }, fs),
+    );
+  }, [
+    mixPlaylistSelection,
+    songList,
+    currentRoundIndex,
+    eventRounds,
+    freeSpaceEnabled,
+    columnSongs,
+    columnSongsOff,
+    listSongs,
+    listSongsOff,
+  ]);
 
   const finalizedPoolSongs: Song[] = useMemo(() => {
     const ridx = currentRoundIndex;
@@ -13619,7 +13810,10 @@ const HostView: React.FC = () => {
   const setupPlaylistReady =
     mixPlaylistSelection.length > 0 &&
     currentRoundIndex >= 0 &&
-    isValidRoundPlaylistCount(setupRoundPlaylistCount);
+    isValidRoundPlaylistCount(
+      setupRoundPlaylistCount,
+      currentRoundIndex >= 0 ? eventRounds[currentRoundIndex]?.poolLayout : undefined,
+    );
 
   /** Round building lives on the Rounds tab — the cockpit's Step 1 only manages music for
    *  rounds that already exist; with zero prep it points to Rounds instead. */
@@ -13691,11 +13885,16 @@ const HostView: React.FC = () => {
           : [];
 
       if (songsForRound.length > 0) {
-        return computeEffectiveBingoPoolPreview(mixRows, songsForRound).pool.length;
+        const fs = round.freeSpaceEnabled !== undefined ? round.freeSpaceEnabled : freeSpaceEnabled;
+        return computeEffectiveBingoPoolPreview(
+          mixRows,
+          songsForRound,
+          poolPreviewOptsForRound(round, { columnSongs, columnSongsOff, listSongs, listSongsOff }, fs),
+        ).pool.length;
       }
       return 0;
     },
-    [eventRounds, resolveMixPlaylistRowsForRound, songList],
+    [eventRounds, resolveMixPlaylistRowsForRound, songList, freeSpaceEnabled, columnSongs, columnSongsOff, listSongs, listSongsOff],
   );
 
   const webApiQuarantineBannerText = useMemo(() => {
@@ -15228,7 +15427,7 @@ const HostView: React.FC = () => {
                                 />
                               ) : null}
                             </span>
-                            {count < 15 ? (
+                            {count < (columnSongsOff ? 5 : columnSongs) ? (
                               <span
                                 style={{
                                   fontSize: '0.72rem',
@@ -15241,9 +15440,9 @@ const HostView: React.FC = () => {
                                   flexShrink: 0,
                                   paddingTop: 6,
                                 }}
-                                title="Need at least 15 unplayed tracks for a standard round — finish more rounds first"
+                                title={`Need at least ${columnSongsOff ? 5 : columnSongs} unplayed tracks for a column — finish more rounds first`}
                               >
-                                Need 15+
+                                Need {columnSongsOff ? 5 : columnSongs}+
                               </span>
                             ) : null}
                           </div>
@@ -15266,8 +15465,10 @@ const HostView: React.FC = () => {
                             p.tracksLoaded != null && p.tracksLoaded > 0 ? p.tracksLoaded : null;
                           const trackCount = loadedCount ?? listedCount;
                           const availGap = (p.tracksRemoved ?? 0) + (p.tracksUnplayable ?? 0);
-                          const isInsufficient = trackCount < 15;
-                          const isAcceptable = trackCount >= 15;
+                          const columnNeed = columnSongsOff ? 5 : columnSongs;
+                          const listCap = listSongsOff ? 75 : listSongs;
+                          const isInsufficient = trackCount < columnNeed;
+                          const isAcceptable = trackCount >= columnNeed;
                           const rawDisplayName = stripGoTPrefix
                             ? stripTitleFlagPrefix(p.name, titleFlagStripList)
                             : p.name;
@@ -15275,7 +15476,10 @@ const HostView: React.FC = () => {
                             rawDisplayName,
                             trackCount,
                           );
-                          const needsForPool = trackCount >= 50 && trackCount < 75 ? 75 - trackCount : 0;
+                          const needsForPool =
+                            !listSongsOff && trackCount >= Math.max(columnNeed, listCap - 25) && trackCount < listCap
+                              ? listCap - trackCount
+                              : 0;
                           
                           const plainDesc = p.description
                             ? stripPlaylistDescriptionHtml(p.description)
@@ -15562,17 +15766,17 @@ const HostView: React.FC = () => {
                                   }}
                                   title={
                                     p.youtubeMusic
-                                      ? 'Need at least 15 videos for a standard round'
-                                      : 'Need at least 15 tracks for a standard round; add songs in Spotify'
+                                      ? `Need at least ${columnNeed} videos for a column`
+                                      : `Need at least ${columnNeed} tracks for a column; add songs in Spotify`
                                   }
                                 >
-                                  Need 15+
+                                  Need {columnSongsOff ? 5 : columnSongs}+
                                 </span>
                               )}
                               {needsForPool ? (
                                 <span
                                   className="host-playlist-pool-nudge"
-                                  title={`${needsForPool} more songs needed for a 75+ pool`}
+                                  title={`${needsForPool} more songs needed for a ${listCap}-song one-list round`}
                                 >
                                   Need {needsForPool} for 75+
                                 </span>
@@ -15802,13 +16006,19 @@ const HostView: React.FC = () => {
       },
       {
         id: 'round',
-        label: 'Active round uses 1 playlist (mix) or 5 (columns)',
+        label: 'Active round playlist count matches its layout',
         ok:
           currentRoundIndex >= 0 &&
-          isValidRoundPlaylistCount(eventRounds[currentRoundIndex]?.playlistIds?.length ?? 0),
+          isValidRoundPlaylistCount(
+            eventRounds[currentRoundIndex]?.playlistIds?.length ?? 0,
+            eventRounds[currentRoundIndex]?.poolLayout,
+          ),
         detail:
           currentRoundIndex >= 0
-            ? roundPlaylistStructureCopy(eventRounds[currentRoundIndex]?.playlistIds?.length ?? 0)
+            ? roundPlaylistStructureCopy(
+                eventRounds[currentRoundIndex]?.playlistIds?.length ?? 0,
+                eventRounds[currentRoundIndex]?.poolLayout,
+              )
             : undefined,
       },
     ];
@@ -16645,6 +16855,14 @@ const HostView: React.FC = () => {
                 onBingoWinPolicyChange={updateBingoWinPolicy}
                 oneWinPerRound={oneWinPerRound}
                 onOneWinPerRoundChange={updateOneWinPerRound}
+                columnSongs={columnSongs}
+                onColumnSongsChange={(n) => setColumnSongs(Math.min(15, Math.max(5, Math.round(n) || 15)))}
+                columnSongsOff={columnSongsOff}
+                onColumnSongsOffChange={setColumnSongsOff}
+                listSongs={listSongs}
+                onListSongsChange={(n) => setListSongs(Math.min(75, Math.max(25, Math.round(n) || 75)))}
+                listSongsOff={listSongsOff}
+                onListSongsOffChange={setListSongsOff}
                 snippetLength={snippetLength}
                 onSnippetLengthChange={handleSnippetLengthChange}
                 randomStarts={randomStarts}
@@ -16718,6 +16936,7 @@ const HostView: React.FC = () => {
                       status={selectedRoundForPanel.status}
                       songCount={selectedRoundForPanel.songCount}
                       playlists={selectedRoundForPanel.playlists}
+                      poolLayout={eventRounds[selectedRoundForPanel.index]?.poolLayout}
                       canEdit={
                         !(gameState === 'playing' && selectedRoundForPanel.index === currentRoundIndex)
                       }

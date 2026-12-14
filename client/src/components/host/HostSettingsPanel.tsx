@@ -116,6 +116,14 @@ type HostSettingsPanelProps = {
   onBingoWinPolicyChange: (v: BingoWinPolicy) => void;
   oneWinPerRound: boolean;
   onOneWinPerRoundChange: (v: boolean) => void;
+  columnSongs: number;
+  onColumnSongsChange: (n: number) => void;
+  columnSongsOff: boolean;
+  onColumnSongsOffChange: (v: boolean) => void;
+  listSongs: number;
+  onListSongsChange: (n: number) => void;
+  listSongsOff: boolean;
+  onListSongsOffChange: (v: boolean) => void;
   snippetLength: number;
   onSnippetLengthChange: (n: number) => void;
   randomStarts: 'none' | 'early' | 'random';
@@ -155,6 +163,14 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   onBingoWinPolicyChange,
   oneWinPerRound,
   onOneWinPerRoundChange,
+  columnSongs,
+  onColumnSongsChange,
+  columnSongsOff,
+  onColumnSongsOffChange,
+  listSongs,
+  onListSongsChange,
+  listSongsOff,
+  onListSongsOffChange,
   snippetLength,
   onSnippetLengthChange,
   randomStarts,
@@ -340,6 +356,63 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
             />
             <span>One win per round</span>
           </label>
+        </div>
+
+        <div className="host-settings-cockpit__row">
+          <span className="host-settings-cockpit__label">Column</span>
+          <div className="host-settings-cockpit__controls">
+            <input
+              type="number"
+              className="host-host-prefs__input"
+              min={5}
+              max={15}
+              step={1}
+              value={columnSongs}
+              disabled={columnSongsOff}
+              aria-label="Songs per column"
+              onChange={(e) => onColumnSongsChange(Number(e.target.value))}
+              style={{ width: 72, minHeight: 44 }}
+            />
+            <label className="host-settings-cockpit__toggle" title="Each column playlist only needs 5 songs. The round is 25 songs.">
+              <input
+                type="checkbox"
+                className="host-control-checkbox"
+                checked={columnSongsOff}
+                onChange={(e) => onColumnSongsOffChange(e.target.checked)}
+              />
+              <span>Shortest (5)</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="host-settings-cockpit__row">
+          <span className="host-settings-cockpit__label">One list</span>
+          <div className="host-settings-cockpit__controls">
+            <input
+              type="number"
+              className="host-host-prefs__input"
+              min={25}
+              max={75}
+              step={1}
+              value={listSongs}
+              disabled={listSongsOff}
+              aria-label="Songs in a one-list round"
+              onChange={(e) => onListSongsChange(Number(e.target.value))}
+              style={{ width: 72, minHeight: 44 }}
+            />
+            <label
+              className="host-settings-cockpit__toggle"
+              title="Off: a one-list round can be as short as 25 songs (24 with a free center) and still stops at 75. On: the number is both the minimum and the maximum."
+            >
+              <input
+                type="checkbox"
+                className="host-control-checkbox"
+                checked={!listSongsOff}
+                onChange={(e) => onListSongsOffChange(!e.target.checked)}
+              />
+              <span>Require this many</span>
+            </label>
+          </div>
         </div>
 
         <div className="host-settings-cockpit__row">

@@ -76,7 +76,12 @@ export const FIVE_BY_FIFTEEN_COLUMN_SLOTS = 15;
 export function assignGloballyUniqueFiveByFifteenColumns<T extends FiveByFifteenSong>(
   perListUnique: PerListUnique<T>[],
   songOrderExtra: T[] = [],
+  columnSlots?: number,
 ): { perListGloballyUnique: PerListUnique<T>[]; warnings: string[] } {
+  const slots = Math.min(
+    15,
+    Math.max(5, Math.round(Number(columnSlots)) || FIVE_BY_FIFTEEN_COLUMN_SLOTS),
+  );
   const n = perListUnique.length;
   const columnPools: T[][] = Array.from({ length: n }, () => []);
   const globalSeenIds = new Set<string>();
@@ -95,7 +100,7 @@ export function assignGloballyUniqueFiveByFifteenColumns<T extends FiveByFifteen
   const tryAdd = (index: number, song: T): boolean => {
     const id = song?.id != null ? String(song.id) : '';
     if (!id || globalSeenIds.has(id)) return false;
-    if (columnPools[index].length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) return false;
+    if (columnPools[index].length >= slots) return false;
     const soft = trackTitleArtistDedupKey(song);
     if (soft && globalSeenSoft.has(soft)) return false;
     globalSeenIds.add(id);
@@ -138,13 +143,13 @@ export function assignGloballyUniqueFiveByFifteenColumns<T extends FiveByFifteen
   while (progressed) {
     progressed = false;
     const needy = Array.from({ length: n }, (_, i) => i)
-      .filter((i) => columnPools[i].length < FIVE_BY_FIFTEEN_COLUMN_SLOTS)
+      .filter((i) => columnPools[i].length < slots)
       .sort((a, b) => columnPools[a].length - columnPools[b].length);
     for (const index of needy) {
       for (const song of sourcesForColumn(index)) {
         if (tryAdd(index, song)) {
           progressed = true;
-          if (columnPools[index].length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) break;
+          if (columnPools[index].length >= slots) break;
         }
       }
     }
@@ -152,14 +157,14 @@ export function assignGloballyUniqueFiveByFifteenColumns<T extends FiveByFifteen
 
   const stillNeedy = () =>
     Array.from({ length: n }, (_, i) => i).filter(
-      (i) => columnPools[i].length < FIVE_BY_FIFTEEN_COLUMN_SLOTS,
+      (i) => columnPools[i].length < slots,
     );
 
   const remainingOptions = (index: number) => sourcesForColumn(index).filter(isAvailable).length;
 
   for (const index of stillNeedy().sort((a, b) => remainingOptions(a) - remainingOptions(b))) {
     for (const song of sourcesForColumn(index)) {
-      if (columnPools[index].length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) break;
+      if (columnPools[index].length >= slots) break;
       tryAdd(index, song);
     }
   }
@@ -168,15 +173,15 @@ export function assignGloballyUniqueFiveByFifteenColumns<T extends FiveByFifteen
   const perListGloballyUnique = perListUnique.map((pl, index) => {
     const songs = columnPools[index];
     const inPlaylist = Array.isArray(pl.songs) ? pl.songs.length : 0;
-    if (songs.length < FIVE_BY_FIFTEEN_COLUMN_SLOTS) {
-      const shortage = FIVE_BY_FIFTEEN_COLUMN_SLOTS - songs.length;
-      if (inPlaylist < FIVE_BY_FIFTEEN_COLUMN_SLOTS) {
+    if (songs.length < slots) {
+      const shortage = slots - songs.length;
+      if (inPlaylist < slots) {
         warnings.push(
-          `Playlist "${pl.name}" has only ${inPlaylist} track(s) in the mix (needs 15, short by ${FIVE_BY_FIFTEEN_COLUMN_SLOTS - inPlaylist}). Add more songs to this playlist or refetch.`,
+          `Playlist "${pl.name}" has only ${inPlaylist} track(s) in the mix (needs ${slots}, short by ${slots - inPlaylist}). Add more songs to this playlist or refetch.`,
         );
       } else {
         warnings.push(
-          `Playlist "${pl.name}" could only get ${songs.length} of 15 globally unique column slots (${inPlaylist} in mix; ${shortage} short). Another column may be using overlapping tracks (same Spotify id or same title+artist) — add a few more unique songs to this playlist on Spotify.`,
+          `Playlist "${pl.name}" could only get ${songs.length} of ${slots} globally unique column slots (${inPlaylist} in mix; ${shortage} short). Another column may be using overlapping tracks (same Spotify id or same title+artist) — add a few more unique songs to this playlist on Spotify.`,
         );
       }
     }
@@ -195,7 +200,7 @@ export function flattenFiveByFifteenColumns<T extends FiveByFifteenSong>(
 ): T[] {
   const picks: T[] = [];
   for (let col = 0; col < perListGloballyUnique.length; col++) {
-    picks.push(...perListGloballyUnique[col].songs.slice(0, FIVE_BY_FIFTEEN_COLUMN_SLOTS));
+    picks.push(...perListGloballyUnique[col].songs);
   }
   return picks;
 }

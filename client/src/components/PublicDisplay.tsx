@@ -5623,8 +5623,8 @@ const PublicDisplay: React.FC = () => {
     }
     // CRITICAL FIX: Ensure we have the full 75-song pool
     // If idsToUse has fewer than 75 songs, log a warning but continue
-    if (idsToUse.length < 75) {
-      console.warn(`⚠️ 1x75 display: Pool has only ${idsToUse.length} songs (expected 75). This may cause songs beyond position ${idsToUse.length} to not display.`);
+    if (idsToUse.length < 24) {
+      console.warn(`⚠️ 1x75 display: Pool has only ${idsToUse.length} songs. A card needs at least 24.`);
     }
     
     const allPlayCols = playOrderColumnSlices(playedOrderForDisplay);
@@ -7507,9 +7507,10 @@ const PublicDisplay: React.FC = () => {
                 // Only build from playedOrderRef if ref doesn't have the pool
                 let fallbackIds: string[] = [];
                 
-                if (oneBy75IdsRef.current && oneBy75IdsRef.current.length >= 75) {
-                  // Use the full pool from ref (preferred - has all 75 songs)
-                  fallbackIds = [...oneBy75IdsRef.current];
+                const knownPool = oneBy75IdsRef.current;
+                const hasRealPool = Array.isArray(knownPool) && knownPool.length >= 24;
+                if (hasRealPool) {
+                  fallbackIds = [...knownPool];
                   console.log(`🔄 Using oneBy75IdsRef.current for fallback (${fallbackIds.length} songs)`);
                 } else if (playedOrderForDisplay.length > 0) {
                   playedOrderForDisplay.forEach((songId) => {
@@ -7520,10 +7521,12 @@ const PublicDisplay: React.FC = () => {
                   console.log(`⚠️ Fallback: Built from played order (${fallbackIds.length} songs) — pool may be incomplete`);
                 }
                 
-                // Pad to 75 if we have fewer songs (for proper grouping)
-                // Fill remaining slots with placeholder IDs that won't render
-                while (fallbackIds.length < 75) {
-                  fallbackIds.push(`__placeholder_${fallbackIds.length}__`);
+                // A real shorter pool stays at its own length. Only an incomplete play-order
+                // fallback is padded so the carousel still has a full page of slots.
+                if (!hasRealPool) {
+                  while (fallbackIds.length < 75) {
+                    fallbackIds.push(`__placeholder_${fallbackIds.length}__`);
+                  }
                 }
                 
                 // Ensure metadata is set for played songs

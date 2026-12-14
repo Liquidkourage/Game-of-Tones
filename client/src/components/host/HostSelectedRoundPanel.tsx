@@ -44,6 +44,7 @@ export type HostSelectedRoundPanelProps = {
   /** Load this round as next for Start game / Set round. */
   onSetNextRound?: () => void;
   canSetNextRound?: boolean;
+  poolLayout?: 'columns' | 'one_list';
 };
 
 const statusLabel: Record<HostSelectedRoundPanelProps['status'], string> = {
@@ -77,28 +78,31 @@ const HostSelectedRoundPanel: React.FC<HostSelectedRoundPanelProps> = ({
   isNextRound = false,
   onSetNextRound,
   canSetNextRound = true,
+  poolLayout,
 }) => {
-  const lowSongs = playlists.length > 0 && songCount > 0 && songCount < 15;
-  const needsForPool = songCount >= 50 && songCount < 75 ? 75 - songCount : 0;
   const [libraryDragOver, setLibraryDragOver] = useState(false);
   const [dragChipIndex, setDragChipIndex] = useState<number | null>(null);
   const [dropChipIndex, setDropChipIndex] = useState<number | null>(null);
   const count = playlists.length;
-  const columnMode = count === 5;
+  const layout =
+    poolLayout === 'columns' || poolLayout === 'one_list'
+      ? poolLayout
+      : count === 5
+        ? 'columns'
+        : 'one_list';
+  const columnMode = layout === 'columns';
   const letters =
     columnLetters && columnLetters.length === 5 ? columnLetters : BINGO_COLUMN_LETTERS;
   const canReorder = canEdit && count >= 2 && Boolean(onReorderPlaylists);
-  const structureValid = count === 1 || count === 5;
+  const structureValid = layout === 'columns' ? count === 5 : count >= 1 && count <= 12;
   const structureCopy =
     count === 0
       ? 'No playlists assigned'
-      : count === 1
-        ? 'Round Mix · 1 playlist supplies the full bingo pool'
-        : columnMode
-          ? 'Column mode · one playlist per card column'
-          : count < 5
-            ? `${count} playlists — rounds need 1 or 5`
-            : `${count} playlists — rounds allow at most 5`;
+      : layout === 'columns'
+        ? 'Five columns · one playlist per card column'
+        : count === 1
+          ? 'One list · this playlist is the whole round'
+          : `One list · ${count} playlists blended together`;
 
   return (
     <section
@@ -191,23 +195,9 @@ const HostSelectedRoundPanel: React.FC<HostSelectedRoundPanelProps> = ({
       {count > 0 && !structureValid ? (
         <p className="host-selected-round__warn" role="status">
           <AlertTriangle className="w-3.5 h-3.5" aria-hidden />
-          {count < 5
-            ? `Add ${5 - count} more playlist${5 - count !== 1 ? 's' : ''} for column mode, or remove ${
-                count - 1 === 1 ? '1' : count - 1
-              } to use a single playlist.`
-            : `Remove ${count - 5} playlist${count - 5 !== 1 ? 's' : ''} — rounds use 1 playlist or 5.`}
-        </p>
-      ) : null}
-      {lowSongs ? (
-        <p className="host-selected-round__warn" role="status">
-          <AlertTriangle className="w-3.5 h-3.5" aria-hidden />
-          Fewer than 15 listed songs — this round may not reach the card-ready track minimum.
-        </p>
-      ) : null}
-      {needsForPool ? (
-        <p className="host-selected-round__warn host-selected-round__warn--pool" role="status">
-          <AlertTriangle className="w-3.5 h-3.5" aria-hidden />
-          Need {needsForPool} for 75+
+          {layout === 'columns'
+            ? `Five columns needs exactly 5 playlists. This round has ${count}.`
+            : `One list uses 1 to 12 playlists. This round has ${count}.`}
         </p>
       ) : null}
       {playlists.length > 0 ? (

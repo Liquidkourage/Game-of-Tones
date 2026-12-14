@@ -43,6 +43,8 @@ export interface RoundBucketSettingsRound {
   prize?: string;
   /** Parallel prize stages (≥2 enables multi-winner ladder). null clears ladder mode. */
   patternPrizeLadder?: PatternPrizeStage[] | null;
+  /** columns = five playlists. one_list = blend into one carousel. */
+  poolLayout?: 'columns' | 'one_list';
 }
 
 export interface RoundBucketBingoPatch {
@@ -57,6 +59,7 @@ export interface RoundBucketBingoPatch {
   customMatchAnywhere?: boolean;
   prize?: string;
   patternPrizeLadder?: PatternPrizeStage[] | null;
+  poolLayout?: 'columns' | 'one_list';
 }
 
 interface RoundBucketSettingsProps {
@@ -90,6 +93,7 @@ interface RoundBucketSettingsProps {
   listedTotal?: number;
   /** Tracks for this round are expected to be hydrating right now (round is the active mix). */
   tracksLikelyLoading?: boolean;
+  playlistCount?: number;
 }
 
 function matchSavedCustomByMask(
@@ -125,6 +129,7 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
   minRequired,
   listedTotal = 0,
   tracksLikelyLoading = false,
+  playlistCount = 0,
 }) => {
   const pattern = round.bingoPattern ?? 'line';
   const category = hostPatternCategory(pattern);
@@ -247,8 +252,40 @@ const RoundBucketSettings: React.FC<RoundBucketSettingsProps> = ({
       });
   const ladderActive = ladderIsActiveClient(round.patternPrizeLadder);
 
+  const layout = round.poolLayout === 'one_list' || round.poolLayout === 'columns'
+    ? round.poolLayout
+    : playlistCount === 5
+      ? 'columns'
+      : 'one_list';
+
   return (
     <div className="round-bucket-settings host-ui">
+      <div className="round-bucket-settings__row">
+        <span className="round-bucket-settings__label">Layout</span>
+        <div className="host-settings-cockpit__segment" role="group" aria-label="Round layout">
+          <button
+            type="button"
+            className={layout === 'columns' ? 'host-settings-cockpit__seg-btn is-on' : 'host-settings-cockpit__seg-btn'}
+            style={{ minHeight: 44 }}
+            onClick={() => onUpdateBingo(roundIndex, { poolLayout: 'columns' })}
+          >
+            Five columns
+          </button>
+          <button
+            type="button"
+            className={layout === 'one_list' ? 'host-settings-cockpit__seg-btn is-on' : 'host-settings-cockpit__seg-btn'}
+            style={{ minHeight: 44 }}
+            onClick={() => onUpdateBingo(roundIndex, { poolLayout: 'one_list' })}
+          >
+            One list
+          </button>
+        </div>
+      </div>
+      <p className="host-host-prefs__hint">
+        {layout === 'columns'
+          ? 'Needs exactly 5 playlists, one per column.'
+          : 'Blends every playlist on this round into one game. Two or more is fine.'}
+      </p>
       <div className="round-bucket-settings__row">
         <label className="round-bucket-settings__field round-bucket-settings__field--prize">
           <span className="round-bucket-settings__label">

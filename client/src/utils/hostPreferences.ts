@@ -2,6 +2,7 @@ import {
   normalizePublicDisplayTitleRevealMode,
   type PublicDisplayTitleRevealMode,
 } from './publicDisplayTitleReveal';
+import { normalizeColumnSongs, normalizeListSongs } from './poolSizeSettings';
 
 export type BingoWinPolicy = 'any_round' | 'one_win';
 
@@ -44,6 +45,17 @@ export type HostPreferencesV1 = {
    * The next round clears it, unless the night policy is one_win.
    */
   oneWinPerRound: boolean;
+  /** Songs taken from each column playlist (5–15). Default 15. */
+  columnSongs: number;
+  /** When true, each column uses the shortest round (5 songs) instead of columnSongs. */
+  columnSongsOff: boolean;
+  /** One-list length when the requirement is on (25–75). Default 75. */
+  listSongs: number;
+  /**
+   * When true, a one-list round can be shorter than listSongs (down to 25, or 24 with a free center)
+   * and a longer blend still stops at 75. Default true so existing short rounds keep working.
+   */
+  listSongsOff: boolean;
   /** Host UI layout preset (Game + other tabs). Default classic = full chrome. */
   gameLayout: GameLayout;
   /**
@@ -102,6 +114,10 @@ export function defaultHostPreferences(): HostPreferencesV1 {
     maxPlayerBingoCards: 1,
     bingoWinPolicy: 'any_round',
     oneWinPerRound: false,
+    columnSongs: 15,
+    columnSongsOff: false,
+    listSongs: 75,
+    listSongsOff: true,
     gameLayout: 'classic',
     autoCreatePlayedSpotifyPlaylist: false,
   };
@@ -156,6 +172,11 @@ export function sanitizeHostPreferences(raw: unknown): Partial<HostPreferencesV1
           : undefined,
       oneWinPerRound:
         typeof parsed.oneWinPerRound === 'boolean' ? parsed.oneWinPerRound : undefined,
+      columnSongs: parsed.columnSongs != null ? normalizeColumnSongs(parsed.columnSongs) : undefined,
+      columnSongsOff:
+        typeof parsed.columnSongsOff === 'boolean' ? parsed.columnSongsOff : undefined,
+      listSongs: parsed.listSongs != null ? normalizeListSongs(parsed.listSongs) : undefined,
+      listSongsOff: typeof parsed.listSongsOff === 'boolean' ? parsed.listSongsOff : undefined,
       gameLayout:
         parsed.gameLayout != null ? normalizeGameLayout(parsed.gameLayout, 'classic') : undefined,
       autoCreatePlayedSpotifyPlaylist:

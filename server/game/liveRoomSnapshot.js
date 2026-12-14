@@ -57,6 +57,10 @@ const PLAIN_FIELDS = [
   'maxPlayerBingoCards',
   'maxSongRequestsPerPlayer',
   'freeSpaceEnabled',
+  'poolLayout',
+  'columnSongSlots',
+  'listSongCap',
+  'listSongMin',
   'bingoWinPolicy',
   'oneWinPerRound',
   'songRequests',
@@ -223,6 +227,11 @@ function hydrateRoom(state) {
         ? Math.min(20, Math.max(1, Math.round(state.maxSongRequestsPerPlayer)))
         : 5,
     freeSpaceEnabled: !!state.freeSpaceEnabled,
+    poolLayout: state.poolLayout === 'columns' || state.poolLayout === 'one_list' ? state.poolLayout : undefined,
+    columnSongSlots:
+      Number.isFinite(Number(state.columnSongSlots)) ? Math.round(Number(state.columnSongSlots)) : undefined,
+    listSongCap: Number.isFinite(Number(state.listSongCap)) ? Math.round(Number(state.listSongCap)) : undefined,
+    listSongMin: Number.isFinite(Number(state.listSongMin)) ? Math.round(Number(state.listSongMin)) : undefined,
     bingoWinPolicy: state.bingoWinPolicy || 'any_round',
     oneWinPerRound: state.oneWinPerRound === true,
     snapshotPlayersByClientId: Array.isArray(state.playersByClientId) ? state.playersByClientId : [],

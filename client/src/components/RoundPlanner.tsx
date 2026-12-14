@@ -35,12 +35,17 @@ function minBingoPoolTracksForRound(
   playlistCount: number,
   listedOnSpotify: number,
 ): number {
-  if (playlistCount === 5) return 75;
-  if (playlistCount === 1 && round.savedMixSnapshot?.mixGeometry === '1x75') return 75;
-  if (playlistCount === 1 && round.bingoPattern === 'full_card' && listedOnSpotify >= 75) {
-    return 75;
-  }
+  const layout =
+    round.poolLayout === 'columns' || round.poolLayout === 'one_list'
+      ? round.poolLayout
+      : playlistCount === 5
+        ? 'columns'
+        : 'one_list';
   const fs = round.freeSpaceEnabled !== undefined ? round.freeSpaceEnabled : hostDefaultFreeSpace;
+  if (layout === 'columns') return (round.savedMixSnapshot?.columnSongs ?? 15) * 5;
+  if (round.savedMixSnapshot?.listSongMin) return round.savedMixSnapshot.listSongMin;
+  if (round.savedMixSnapshot?.mixGeometry === '1x75') return 75;
+  if (playlistCount === 1 && round.bingoPattern === 'full_card' && listedOnSpotify >= 75) return 75;
   return fs ? 24 : 25;
 }
 
@@ -80,12 +85,15 @@ export interface RoundPlannerRound {
   customMatchAllowMirror?: boolean;
   customMatchAnywhere?: boolean;
   linesRequired?: number;
+  poolLayout?: 'columns' | 'one_list';
   savedMixSnapshot?: {
     savedAt: number;
     songs: readonly unknown[];
     mixGeometry: string;
     snippetLength?: number;
     randomStarts?: 'none' | 'early' | 'random';
+    columnSongs?: number;
+    listSongMin?: number;
   };
 }
 
@@ -762,6 +770,7 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
           roundIndex={index}
           hostDefaultFreeSpace={hostDefaultFreeSpace}
           savedCustomPatterns={savedCustomPatterns}
+          playlistCount={playlistIds.length}
           onUpdateBingo={onUpdateRoundBingo}
           onSavedCustomPatternsChange={onSavedCustomPatternsChange}
           onSaveRound={onSaveRound ? () => onSaveRound(index) : undefined}

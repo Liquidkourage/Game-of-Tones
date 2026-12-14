@@ -30,6 +30,7 @@ const lkAccounts = require('./lkAccounts');
 const playerAchievements = require('./playerAchievements');
 const songAliasesStore = require('./songAliases');
 const fiveByFifteenAssign = require('./fiveByFifteenAssign');
+const poolSizeSettings = require('./game/poolSizeSettings');
 const venueLogoCache = require('./venueLogoCache');
 const playerAvatarStore = require('./playerAvatarStore');
 const credentialCrypto = require('./credentialCrypto');
@@ -6283,9 +6284,71 @@ function startPlaybackWatchdog(roomId, deviceId, snippetMs) {
 }
 
 /** Ordered playlist ids from finalize payload — column order matters for 5×15. */
-/** Max tracks per bingo round (1×75 / 5×15). */
+/** Max tracks per bingo round (1×75 / 5×15). Shorter rounds use the host's list cap. */
 const SHOW_DECK_MAX_TRACKS = 75;
 const SHOW_DECK_MIN_TRACKS = 25;
+
+function columnSlotsForRoom(room) {
+  const n = Math.round(Number(room?.columnSongSlots));
+  return Number.isFinite(n) && n >= 5 && n <= 15 ? n : 15;
+}
+
+function listCapForRoom(room) {
+  const n = Math.round(Number(room?.listSongCap));
+  return Number.isFinite(n) && n >= 25 && n <= 75 ? n : SHOW_DECK_MAX_TRACKS;
+}
+
+/** Missing list minimum stays at the card floor so an older short round still starts. */
+function listMinForRoom(room) {
+  const cap = listCapForRoom(room);
+  const n = Math.round(Number(room?.listSongMin));
+  if (!Number.isFinite(n)) return Math.min(cap, room?.freeSpaceEnabled ? 24 : SHOW_DECK_MIN_TRACKS);
+  return Math.min(cap, Math.max(24, n));
+}
+
+function deckCapForRoom(room) {
+  if (room?.poolLayout === 'columns') return columnSlotsForRoom(room) * 5;
+  return listCapForRoom(room);
+}
+
+function incomingPoolSize(data, playlistCount) {
+  const layout = poolSizeSettings.roundPoolLayout(data?.poolLayout, playlistCount);
+  const slots =
+    data?.columnSongSlots != null
+      ? poolSizeSettings.normalizeColumnSongs(data.columnSongSlots)
+      : 15;
+  const cap =
+    data?.listSongCap != null ? poolSizeSettings.normalizeListSongs(data.listSongCap) : SHOW_DECK_MAX_TRACKS;
+  let min = Math.round(Number(data?.listSongMin));
+  if (!Number.isFinite(min)) min = data?.listSongMin != null ? cap : SHOW_DECK_MIN_TRACKS;
+  min = Math.min(cap, Math.max(24, min));
+  return { layout, slots, cap, min };
+}
+
+function applyPoolSizeToRoom(room, size) {
+  if (!room || !size) return;
+  room.poolLayout = size.layout;
+  room.columnSongSlots = size.slots;
+  room.columnSideMin = size.slots;
+  room.columnCenterMin = size.slots;
+  room.listSongCap = size.cap;
+  room.listSongMin = size.min;
+}
+
+function poolSizeNeedsRefinal(room, size) {
+  if (!size) return false;
+  const prevLayout =
+    room.poolLayout ||
+    (Array.isArray(room.finalizedPlaylists) && room.finalizedPlaylists.length === 5 ? 'columns' : 'one_list');
+  if (prevLayout !== size.layout) return true;
+  if (size.layout === 'columns' && columnSlotsForRoom(room) !== size.slots) return true;
+  if (size.layout === 'one_list') {
+    const prevCap = room.listSongCap != null ? listCapForRoom(room) : SHOW_DECK_MAX_TRACKS;
+    const prevMin = room.listSongMin != null ? listMinForRoom(room) : SHOW_DECK_MIN_TRACKS;
+    if (prevCap !== size.cap || prevMin !== size.min) return true;
+  }
+  return false;
+}
 
 function finalizeMixPlaylistFingerprint(playlists) {
   if (!Array.isArray(playlists) || playlists.length === 0) return '';
@@ -6296,12 +6359,13 @@ function finalizeMixPlaylistFingerprint(playlists) {
  * Host sent finalize-mix while room is already finalized — refinalize when playlists or free-space
  * changed (e.g. Save round for another prep bucket). Otherwise replay cached order only.
  */
-function hostFinalizeNeedsPlaylistRefinal(room, playlists, freeSpace) {
+function hostFinalizeNeedsPlaylistRefinal(room, playlists, freeSpace, incomingSize) {
   if (!room || !room.mixFinalized) return false;
   const oldFp = finalizeMixPlaylistFingerprint(room.finalizedPlaylists);
   const newFp = finalizeMixPlaylistFingerprint(playlists);
   if (oldFp !== newFp) return true;
   if (!!freeSpace !== !!room.freeSpaceEnabled) return true;
+  if (poolSizeNeedsRefinal(room, incomingSize)) return true;
   return false;
 }
 
@@ -7803,14 +7867,17 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // Tempo round rule: exactly 1 playlist (Round Mix) or exactly 5 (Column mode). Backend
-    // enforcement so no client path can build a pool/cards from 2–4 or 6+ playlists.
+    // Columns need exactly 5 playlists. One list blends 1–12 playlists into a single pool.
     const finalizePlaylistCount = Array.isArray(playlists) ? playlists.length : 0;
-    if (finalizePlaylistCount !== 1 && finalizePlaylistCount !== 5) {
-      routineServerLog(`❌ finalize-mix rejected — invalid playlist count (${finalizePlaylistCount}):`, roomId);
+    const finalizePoolSize = incomingPoolSize(data, finalizePlaylistCount);
+    if (!poolSizeSettings.playlistCountAllowed(finalizePlaylistCount, finalizePoolSize.layout)) {
+      routineServerLog(`❌ finalize-mix rejected — invalid playlist count (${finalizePlaylistCount}, ${finalizePoolSize.layout}):`, roomId);
       socket.emit('finalize-mix-failed', {
         code: 'invalid_playlist_count',
-        message: `Rounds require either 1 playlist or 5 playlists. This round currently has ${finalizePlaylistCount}.`,
+        message:
+          finalizePoolSize.layout === 'columns'
+            ? 'Five columns needs exactly 5 playlists.'
+            : `One list uses 1 to ${poolSizeSettings.ONE_LIST_PLAYLIST_MAX} playlists. This round has ${finalizePlaylistCount}.`,
       });
       return;
     }
@@ -7833,8 +7900,12 @@ io.on('connection', (socket) => {
 
     // Already finalized: replay only if playlists + free-space unchanged; otherwise full refinalize
     // (Save round / switching prep rounds sends new playlists — must not reuse prior 75 pool).
+    const finalizeSizeChanged = poolSizeNeedsRefinal(room, finalizePoolSize);
+    const finalizeSelectionChanged = hostFinalizeNeedsPlaylistRefinal(room, playlists, freeSpace);
+    applyPoolSizeToRoom(room, finalizePoolSize);
+
     if (room.mixFinalized) {
-      if (!hostFinalizeNeedsPlaylistRefinal(room, playlists, freeSpace)) {
+      if (!finalizeSelectionChanged && !finalizeSizeChanged) {
         const rebuilt =
           Array.isArray(songList) && songList.length > 0
             ? songList
@@ -7842,7 +7913,7 @@ io.on('connection', (socket) => {
               ? room.finalizedSongs
               : [];
         if (rebuilt.length > 0) {
-          const rebuiltCapped = capShowDeckLength(rebuilt);
+          const rebuiltCapped = capShowDeckLength(rebuilt, deckCapForRoom(room));
           room.finalizedSongOrder = rebuiltCapped;
           room.finalizedSongs = rebuiltCapped;
           routineServerLog(`📝 Refinalize rebuild (${rebuiltCapped.length} tracks) — same playlists, build pool (shuffle at Start Game)`);
@@ -7927,22 +7998,26 @@ io.on('connection', (socket) => {
 
       // Build the 75-track pool in host send order; playback shuffle happens at Start Game only.
       let poolForCards = dedupeSongsByIdPreserveOrder(songListVerified);
-      if (Array.isArray(playlists) && playlists.length === 1 && poolForCards.length > SHOW_DECK_MAX_TRACKS) {
+      const finalizeLayout = room.poolLayout === 'columns' ? 'columns' : 'one_list';
+      if (finalizeLayout === 'one_list') poolForCards = dedupeSongsForOneList(poolForCards);
+      const finalizeCap = deckCapForRoom(room);
+      if (finalizeLayout === 'one_list' && poolForCards.length > finalizeCap) {
         routineServerLog(
-          `⚠️ Finalize: prep list has ${poolForCards.length} tracks — using first ${SHOW_DECK_MAX_TRACKS} for the bingo pool`,
+          `⚠️ Finalize: prep list has ${poolForCards.length} tracks — using first ${finalizeCap} for the bingo pool`,
         );
-        poolForCards = poolForCards.slice(0, SHOW_DECK_MAX_TRACKS);
+        poolForCards = poolForCards.slice(0, finalizeCap);
       }
-      if (Array.isArray(playlists) && playlists.length === 5) {
+      if (finalizeLayout === 'columns' && Array.isArray(playlists) && playlists.length === 5) {
         let perList = buildPerListUniqueFromSongOrder(playlists, poolForCards);
         perList = await supplementPerListPlaylistsFromSpotify(roomId, perList, playlists);
-        const assignResult = assignGloballyUniqueFiveByFifteenColumns(perList, poolForCards);
+        const columnSlots = columnSlotsForRoom(room);
+        const assignResult = assignGloballyUniqueFiveByFifteenColumns(perList, poolForCards, columnSlots);
         if (
           assignResult.warnings.length === 0 &&
-          assignResult.perListGloballyUnique.every((pl) => pl.songs.length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS)
+          assignResult.perListGloballyUnique.every((pl) => pl.songs.length >= columnSlots)
         ) {
           poolForCards = flattenFiveByFifteenColumns(assignResult.perListGloballyUnique);
-          routineServerLog(`📝 5×15 finalized pool: ${poolForCards.length} tracks (15 per playlist column)`);
+          routineServerLog(`📝 Column finalized pool: ${poolForCards.length} tracks (${columnSlots} per playlist column)`);
         }
       }
       room.finalizedSongOrder = poolForCards;
@@ -7970,7 +8045,7 @@ io.on('connection', (socket) => {
         socket.emit('finalize-mix-failed', {
           code: 'bingo_generation_failed',
           message:
-            'Could not build the bingo pool or deal cards. Check playlist tracks (1×75 needs 75; 5×15 needs 15 unique per column). Host-only rooms can Save after the pool builds — if this keeps failing, reload playlists and try again.',
+            'Could not build the bingo pool or deal cards. A one-list round needs enough unique songs for its length, and five columns need that many unique songs in each playlist. Host-only rooms can Save after the pool builds — if this keeps failing, reload playlists and try again.',
         });
         return;
       }
@@ -10533,13 +10608,18 @@ io.on('connection', (socket) => {
         // Tempo round rule: when playlists are supplied for this round, only 1 (Round Mix)
         // or 5 (Column mode) may start — start-game can regenerate cards from them.
         const startPlaylistCount = Array.isArray(playlists) ? playlists.length : 0;
-        if (startPlaylistCount > 0 && startPlaylistCount !== 1 && startPlaylistCount !== 5) {
-          routineServerLog(`❌ start-game rejected — invalid playlist count (${startPlaylistCount}):`, roomId);
+        const startPoolSize = incomingPoolSize(data, startPlaylistCount);
+        if (startPlaylistCount > 0 && !poolSizeSettings.playlistCountAllowed(startPlaylistCount, startPoolSize.layout)) {
+          routineServerLog(`❌ start-game rejected — invalid playlist count (${startPlaylistCount}, ${startPoolSize.layout}):`, roomId);
           socket.emit('error', {
-            message: `Rounds require either 1 playlist or 5 playlists. This round currently has ${startPlaylistCount}.`,
+            message:
+              startPoolSize.layout === 'columns'
+                ? 'Five columns needs exactly 5 playlists.'
+                : `One list uses 1 to ${poolSizeSettings.ONE_LIST_PLAYLIST_MAX} playlists. This round has ${startPlaylistCount}.`,
           });
           return;
         }
+        applyPoolSizeToRoom(room, startPoolSize);
         if (!(await requireEventCreditGate(room, roomId, socket, 'error'))) return;
         const orgRowForRound = await resolveOrgBillingRowForRoom(room);
         if (orgRowForRound && billingStore.isBillingReady()) {
@@ -10799,7 +10879,10 @@ io.on('connection', (socket) => {
           if (useSavedRoundPlayback) {
             routineServerLog(`📋 Saved-round playback: generating cards from ${showDeck.length} pool tracks`);
             room.oneBySeventyFivePool = null;
-            const useFiveByFifteenSnap = snapshotSupportsFiveByFifteenStartGame(playlists, showDeck);
+            const useFiveByFifteenSnap =
+              poolSizeSettings.roundPoolLayout(room.poolLayout, Array.isArray(playlists) ? playlists.length : 0) ===
+                'columns' &&
+              snapshotSupportsFiveByFifteenStartGame(playlists, showDeck, columnSlotsForRoom(room));
             if (useFiveByFifteenSnap) {
               routineServerLog(
                 '📋 Saved-round 5×15: partitioning play-order pool by sourcePlaylistId into host five playlists (display columns)',
@@ -12346,8 +12429,23 @@ const {
   assignGloballyUniqueFiveByFifteenColumns,
   flattenFiveByFifteenColumns,
   buildPerListUnique: buildPerListUniqueFromSongOrder,
-  FIVE_BY_FIFTEEN_COLUMN_SLOTS,
+  trackTitleArtistDedupKey,
 } = fiveByFifteenAssign;
+
+function dedupeSongsForOneList(songs) {
+  const seenId = new Set();
+  const seenSoft = new Set();
+  const out = [];
+  for (const song of songs || []) {
+    if (!song?.id || seenId.has(String(song.id))) continue;
+    const soft = trackTitleArtistDedupKey(song);
+    if (soft && seenSoft.has(soft)) continue;
+    seenId.add(String(song.id));
+    if (soft) seenSoft.add(soft);
+    out.push(song);
+  }
+  return out;
+}
 
 /**
  * Best Tempo-stored track list for a playlist (own host cache, then fullest org teammate /
@@ -12422,9 +12520,10 @@ async function supplementPerListPlaylistsFromSpotify(roomId, perListUnique, play
   if (ytOnly || appleOnly) return perListUnique;
   const org = spotifyOrgForRoom(room);
   const tokensOk = await multiTenantSpotify.ensureOrgTokensLoaded(org);
+  const supplementSlots = columnSlotsForRoom(room);
 
   for (let i = 0; i < perListUnique.length; i++) {
-    if (perListUnique[i].songs.length >= FIVE_BY_FIFTEEN_COLUMN_SLOTS) continue;
+    if (perListUnique[i].songs.length >= supplementSlots) continue;
     const pl = playlistsMeta[i] || { id: perListUnique[i].id, name: perListUnique[i].name };
     if (isInternalPlaylistId(pl.id)) continue;
 
@@ -12438,7 +12537,7 @@ async function supplementPerListPlaylistsFromSpotify(roomId, perListUnique, play
     }
 
     // Private / unreadable for this host (Car Parts 403): top up from Tempo cache / co-host.
-    if (!Array.isArray(fetched) || fetched.length < FIVE_BY_FIFTEEN_COLUMN_SLOTS) {
+    if (!Array.isArray(fetched) || fetched.length < supplementSlots) {
       const cached = await loadBestCachedPlaylistTracksForRoom(room, pl.id);
       if (cached.length > 0) {
         const tagged = cached.map((t) => ({
@@ -12468,12 +12567,13 @@ async function supplementPerListPlaylistsFromSpotify(roomId, perListUnique, play
 }
 
 /** Saved-round Start Game: use real 5 playlists + snapshot only when each playlist has ≥15 snapshot tracks (real sourcePlaylistIds). */
-function snapshotSupportsFiveByFifteenStartGame(playlists, savedRoundSongs) {
+function snapshotSupportsFiveByFifteenStartGame(playlists, savedRoundSongs, slots = 15) {
   if (!Array.isArray(playlists) || playlists.length !== 5) return false;
   if (!Array.isArray(savedRoundSongs) || savedRoundSongs.length === 0) return false;
+  const need = Number.isFinite(Number(slots)) ? Math.round(Number(slots)) : 15;
   const rows = playlistsWithSongsFromHostSongOrder(playlists, savedRoundSongs);
   if (!rows) return false;
-  return rows.every((r) => Array.isArray(r.songs) && r.songs.length >= 15);
+  return rows.every((r) => Array.isArray(r.songs) && r.songs.length >= need);
 }
 
 function ingestSongsIntoIdMap(idToSong, list) {
@@ -12550,14 +12650,15 @@ function emitOneBy75Pool(roomId, room) {
 /**
  * Dedupe and cap prep/playback lists to the bingo round size (does not align to a prior pool).
  */
-function capShowDeckLength(showDeck) {
+function capShowDeckLength(showDeck, maxTracks) {
+  const cap = Number.isFinite(Number(maxTracks)) ? Math.round(Number(maxTracks)) : SHOW_DECK_MAX_TRACKS;
   if (!Array.isArray(showDeck) || showDeck.length === 0) return [];
   let deck = dedupeSongsByIdPreserveOrder(showDeck);
-  if (deck.length > SHOW_DECK_MAX_TRACKS) {
+  if (deck.length > cap) {
     routineServerLog(
-      `⚠️ Capping playback deck from ${deck.length} to ${SHOW_DECK_MAX_TRACKS} tracks (bingo round limit)`,
+      `⚠️ Capping playback deck from ${deck.length} to ${cap} tracks (bingo round limit)`,
     );
-    deck = deck.slice(0, SHOW_DECK_MAX_TRACKS);
+    deck = deck.slice(0, cap);
   }
   return deck;
 }
@@ -12577,8 +12678,8 @@ function normalizeShowDeckForRoom(room, showDeck, opts = {}) {
     alignToPool &&
     !hasFiveBy15 &&
     Array.isArray(poolRows) &&
-    poolRows.length >= SHOW_DECK_MIN_TRACKS &&
-    poolRows.length <= SHOW_DECK_MAX_TRACKS
+    poolRows.length >= 24 &&
+    poolRows.length <= deckCapForRoom(room)
       ? poolRows.map((r) => (r && r.id != null ? String(r.id).trim() : '')).filter(Boolean)
       : null;
 
@@ -12594,11 +12695,12 @@ function normalizeShowDeckForRoom(room, showDeck, opts = {}) {
     }
   }
 
-  if (deck.length > SHOW_DECK_MAX_TRACKS) {
+  const deckCap = deckCapForRoom(room);
+  if (deck.length > deckCap) {
     routineServerLog(
-      `⚠️ Capping playback deck from ${deck.length} to ${SHOW_DECK_MAX_TRACKS} tracks (bingo round limit)`,
+      `⚠️ Capping playback deck from ${deck.length} to ${deckCap} tracks (bingo round limit)`,
     );
-    deck = deck.slice(0, SHOW_DECK_MAX_TRACKS);
+    deck = deck.slice(0, deckCap);
   }
 
   return deck;
@@ -12637,7 +12739,7 @@ function applyShowPoolOrderToRoom(room, roomId, showDeck) {
   const n = normalized.length;
   const hasFiveBy15 =
     Array.isArray(room.fiveByFifteenColumnsIds) && room.fiveByFifteenColumnsIds.length === 5;
-  if (n >= SHOW_DECK_MIN_TRACKS && n <= SHOW_DECK_MAX_TRACKS && !hasFiveBy15) {
+  if (n >= 24 && n <= deckCapForRoom(room) && !hasFiveBy15) {
     room.oneBySeventyFivePool = normalized.map((s) => ({ id: s.id }));
     const ids = room.oneBySeventyFivePool.map((r) => r.id).filter(Boolean);
     if (ids.length > 0) {
@@ -12664,9 +12766,9 @@ function buildShowPoolDeck(_room, deckSource, lockedPlayOrder) {
     lockedPlayOrder.length > 0 &&
     songListsContainSameIds(deckSource, lockedPlayOrder)
   ) {
-    return capShowDeckLength(lockedPlayOrder);
+    return capShowDeckLength(lockedPlayOrder, deckCapForRoom(_room));
   }
-  return capShowDeckLength(properShuffle(deckSource));
+  return capShowDeckLength(properShuffle(deckSource), deckCapForRoom(_room));
 }
 
 function syncRoomPlaybackOrderAfterStartGame(room, roomId, playbackOrderSongs) {
@@ -13012,20 +13114,28 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
       songs: dedup(Array.isArray(pl.songs) ? pl.songs : []),
     }));
 
-    if (perListUnique.length === 5) {
+    const roomForSizes = rooms.get(roomId);
+    const wantColumns =
+      poolSizeSettings.roundPoolLayout(roomForSizes?.poolLayout, perListUnique.length) === 'columns';
+    const columnSlots = columnSlotsForRoom(roomForSizes);
+    const listCap = listCapForRoom(roomForSizes);
+    const listMin = listMinForRoom(roomForSizes);
+
+    if (wantColumns && perListUnique.length === 5) {
       perListUnique = await supplementPerListPlaylistsFromSpotify(roomId, perListUnique, playlistsWithSongs);
       for (let i = 0; i < 5; i++) {
         if (playlistsWithSongs[i]) playlistsWithSongs[i].songs = perListUnique[i].songs;
       }
     }
 
-    // For 5x15 mode, assign 15 globally unique tracks per column (exclusive tracks first, then backfill).
+    // Column rounds assign globally unique tracks per column. A one-list round keeps every playlist in one pool.
     let perListGloballyUnique = perListUnique;
-    if (perListUnique.length === 5) {
+    if (wantColumns && perListUnique.length === 5) {
       routineServerLog('🔍 Assigning 5×15 columns with cross-playlist deduplication...');
       const assignResult = assignGloballyUniqueFiveByFifteenColumns(
         perListUnique,
         Array.isArray(songOrder) ? songOrder : [],
+        columnSlots,
       );
       perListGloballyUnique = assignResult.perListGloballyUnique;
       const warnings = assignResult.warnings;
@@ -13035,12 +13145,12 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
         io.to(roomId).emit('mode-warning', {
           type: 'insufficient-unique-songs-5x15',
           message:
-            'Cannot use 5x15 mode: Some playlists have fewer than 15 unique songs after removing cross-playlist duplicates.',
+            `Cannot use column mode: some playlists have fewer than ${columnSlots} unique songs after removing songs that appear twice.`,
           details: warnings,
         });
         // Keep deduped column pools — do not revert to perListUnique (that hid shortages and allowed duplicate IDs across columns).
       } else {
-        routineServerLog('✅ 5×15 columns: each playlist has ≥15 globally unique tracks.');
+        routineServerLog(`✅ Column mode: each playlist has ≥${columnSlots} globally unique tracks.`);
         io.to(roomId).emit('deduplication-success', {
           totalDuplicatesRemoved: 0,
           totalReplacementsAdded: 0,
@@ -13054,13 +13164,26 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
     }
 
     let mode = 'fallback';
-    // 1x75 mode: exactly 1 playlist with at least 75 unique songs
-    if (perListGloballyUnique.length === 1 && perListGloballyUnique[0].songs.length >= 75) {
-      mode = '1x75';
-    }
-    // 5x15 mode: exactly 5 playlists each with at least 15 unique songs (after global deduplication)
-    if (perListGloballyUnique.length === 5 && perListGloballyUnique.every(pl => pl.songs.length >= 15)) {
+    if (!wantColumns) {
+      const blended = dedupeSongsForOneList(perListUnique.flatMap((pl) => pl.songs || []));
+      if (blended.length >= listMin) mode = '1x75';
+    } else if (
+      perListGloballyUnique.length === 5 &&
+      perListGloballyUnique.every((pl) => pl.songs.length >= columnSlots)
+    ) {
       mode = '5x15';
+    }
+
+    if ((wantColumns && mode !== '5x15') || (!wantColumns && mode !== '1x75')) {
+      const message = wantColumns
+        ? `Each column playlist needs ${columnSlots} unique songs.`
+        : `This one-list round needs at least ${listMin} unique songs.`;
+      console.error(`❌ ${message}`);
+      io.to(roomId).emit('bingo-card-error', {
+        message,
+        required: wantColumns ? columnSlots * 5 : listMin,
+      });
+      return false;
     }
 
     routineServerLog(`🎯 Card generation mode: ${mode}`);
@@ -13094,7 +13217,7 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
         const metaMap = {};
         for (let col = 0; col < 5; col++) {
           // Use the globally deduplicated song pools - order matches input playlist order
-          const src = properShuffle(perListGloballyUnique[col].songs).slice(0, 15);
+          const src = properShuffle(perListGloballyUnique[col].songs).slice(0, columnSlots);
           fiveCols.push(src);
           colNames.push(perListGloballyUnique[col].name || `Column ${col+1}`);
           routineServerLog(`   ✅ Column ${col} assigned to playlist: ${perListGloballyUnique[col].name}`);
@@ -13203,12 +13326,17 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
       if (Array.isArray(songOrder) && songOrder.length > 0) {
         // CRITICAL: Use the host-provided order for PERFECT alignment with playback
         routineServerLog('🎯 1x75: Using client songList order for perfect playback/card alignment');
-        const allowed = new Set(perListUnique[0].songs.map(s => s.id));
-        base = dedup(songOrder.filter(s => allowed.has(s.id))).slice(0, 75);
+        const allowed = new Set(perListUnique.flatMap((pl) => (pl.songs || []).map((s) => s.id)));
+        base = dedupeSongsForOneList(songOrder.filter((s) => allowed.has(s.id))).slice(0, listCap);
       } else {
-        // Fallback: server-side shuffle (should rarely happen)
         routineServerLog('🎯 1x75: Using server-side shuffle (no client songList provided)');
-        base = properShuffle(perListUnique[0].songs).slice(0, 75);
+        base = properShuffle(dedupeSongsForOneList(perListUnique.flatMap((pl) => pl.songs || []))).slice(0, listCap);
+      }
+      if (base.length < listMin) {
+        const message = `This one-list round needs at least ${listMin} unique songs. Only ${base.length} are in the pool.`;
+        console.error(`❌ ${message}`);
+        io.to(roomId).emit('bingo-card-error', { message, required: listMin, available: base.length });
+        return false;
       }
       const roomRef = rooms.get(roomId);
       if (roomRef) {
@@ -13606,7 +13734,7 @@ function pickChosen25ForPrintableFiveByFifteen(room, useFreeSpace) {
   const mode5x15 =
     Array.isArray(room.fiveByFifteenColumnsIds) &&
     room.fiveByFifteenColumnsIds.length === 5 &&
-    room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= 15);
+    room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= columnSlotsForRoom(room));
   if (!mode5x15) return null;
 
   const map = buildCanonicalSongMapFromRoom(room);
@@ -13689,7 +13817,7 @@ function pickChosen25ForPrintableCard(room, useFreeSpaceOpt) {
   const mode5x15 =
     Array.isArray(room.fiveByFifteenColumnsIds) &&
     room.fiveByFifteenColumnsIds.length === 5 &&
-    room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= 15);
+    room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= columnSlotsForRoom(room));
   const mode1x75 =
     Array.isArray(room.oneBySeventyFivePool) && room.oneBySeventyFivePool.length >= songsNeededPerCard;
 
@@ -14162,7 +14290,7 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
     const hasLockedFive =
       Array.isArray(room.fiveByFifteenColumnsIds) &&
       room.fiveByFifteenColumnsIds.length === 5 &&
-      room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= 15);
+      room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= columnSlotsForRoom(room));
     const hasLockedOne =
       Array.isArray(room.oneBySeventyFivePool) &&
       room.oneBySeventyFivePool.length >= songsNeededPerCard;
@@ -14213,8 +14341,12 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
 
     // For 5x15 mode, apply global deduplication (same logic as main card generation)
     let perListGloballyUnique = perListUnique;
-    if (perListUnique.length === 5) {
-      routineServerLog('🔍 Late-join: Checking for cross-playlist duplicates in 5x15 mode...');
+    if (
+      poolSizeSettings.roundPoolLayout(room.poolLayout, perListUnique.length) === 'columns' &&
+      perListUnique.length === 5
+    ) {
+      routineServerLog('🔍 Late-join: Checking for cross-playlist duplicates in column mode...');
+      const lateColumnSlots = columnSlotsForRoom(room);
       const globalSeen = new Set();
       
       perListGloballyUnique = perListUnique.map((pl, index) => {
@@ -14233,8 +14365,8 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
         }
         
         // Second pass: replace duplicates with alternative songs from the same playlist
-        if (duplicatesFound.length > 0 && uniqueSongs.length < 15) {
-          const needed = 15 - uniqueSongs.length;
+        if (duplicatesFound.length > 0 && uniqueSongs.length < lateColumnSlots) {
+          const needed = lateColumnSlots - uniqueSongs.length;
           let replacementsAdded = 0;
           
           // Look for replacement songs from the same playlist
@@ -14278,7 +14410,7 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
     if (
       Array.isArray(room.fiveByFifteenColumnsIds) &&
       room.fiveByFifteenColumnsIds.length === 5 &&
-      room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= 15)
+      room.fiveByFifteenColumnsIds.every((col) => Array.isArray(col) && col.length >= columnSlotsForRoom(room))
     ) {
       mode = '5x15';
     } else if (
@@ -14287,9 +14419,18 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
     ) {
       mode = '1x75';
     } else {
-      if (perListGloballyUnique.length === 1 && perListGloballyUnique[0].songs.length >= 75) mode = '1x75';
-      if (perListGloballyUnique.length === 5 && perListGloballyUnique.every((pl) => pl.songs.length >= 15))
+      const lateSlots = columnSlotsForRoom(room);
+      const lateMin = listMinForRoom(room);
+      const lateLayout = poolSizeSettings.roundPoolLayout(room.poolLayout, perListGloballyUnique.length);
+      if (lateLayout !== 'columns') {
+        const blended = dedupeSongsForOneList(perListGloballyUnique.flatMap((pl) => pl.songs || []));
+        if (blended.length >= lateMin) mode = '1x75';
+      } else if (
+        perListGloballyUnique.length === 5 &&
+        perListGloballyUnique.every((pl) => pl.songs.length >= lateSlots)
+      ) {
         mode = '5x15';
+      }
     }
     routineServerLog(`🎯 Late-join card mode: ${mode}`);
 
@@ -14332,10 +14473,15 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
           .filter(Boolean);
         routineServerLog(`🎯 Late-join 1×75: using locked oneBySeventyFivePool (${base.length} tracks)`);
       } else if (Array.isArray(room.finalizedSongOrder) && room.finalizedSongOrder.length > 0) {
-        const allowed = new Set(perListGloballyUnique[0].songs.map(s => s.id));
-        base = dedup(room.finalizedSongOrder.filter(s => allowed.has(s.id))).slice(0, 75);
+        const allowed = new Set(perListGloballyUnique.flatMap((pl) => (pl.songs || []).map((s) => s.id)));
+        base = dedupeSongsForOneList(room.finalizedSongOrder.filter((s) => allowed.has(s.id))).slice(
+          0,
+          listCapForRoom(room),
+        );
       } else {
-        base = properShuffle(perListGloballyUnique[0].songs).slice(0, 75);
+        base = properShuffle(
+          dedupeSongsForOneList(perListGloballyUnique.flatMap((pl) => pl.songs || [])),
+        ).slice(0, listCapForRoom(room));
       }
       if (!ensureEnough(base.length)) return;
       chosen25 = properShuffle(base).slice(0, songsNeededPerCard);
@@ -14639,7 +14785,13 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
     // If 5x15 columns were finalized during card generation, prefer those 75 songs for playback
     let fiveCols = Array.isArray(room.fiveByFifteenColumns) ? room.fiveByFifteenColumns : null;
     // If not present (e.g., starting without regenerating cards), compute columns now from fetched playlists
-    if (!fiveCols && Array.isArray(perListFetched) && perListFetched.length === 5) {
+    if (
+      !fiveCols &&
+      poolSizeSettings.roundPoolLayout(room.poolLayout, Array.isArray(perListFetched) ? perListFetched.length : 0) ===
+        'columns' &&
+      Array.isArray(perListFetched) &&
+      perListFetched.length === 5
+    ) {
       const dedup = (arr) => {
         const seen = new Set();
         const out = [];
@@ -14670,8 +14822,9 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
           }
           
           // Second pass: replace duplicates with alternative songs from the same playlist
-          if (duplicatesFound.length > 0 && uniqueSongs.length < 15) {
-            const needed = 15 - uniqueSongs.length;
+          const playbackSlots = columnSlotsForRoom(room);
+          if (duplicatesFound.length > 0 && uniqueSongs.length < playbackSlots) {
+            const needed = playbackSlots - uniqueSongs.length;
             let replacementsAdded = 0;
             
             // Look for replacement songs from the same playlist
@@ -14710,15 +14863,15 @@ async function startAutomaticPlayback(roomId, playlists, deviceId, songList = nu
         });
       }
       
-      if (perListGloballyUnique.every(pl => pl.songs.length >= 15)) {
+      if (perListGloballyUnique.every(pl => pl.songs.length >= columnSlotsForRoom(room))) {
         try {
           const built = [];
           const colNames = [];
           const metaMap = {};
-          // Note: Cross-playlist duplicates already removed, just need to ensure we get exactly 15 per column
+          const playbackPickSlots = columnSlotsForRoom(room);
           for (let col = 0; col < 5; col++) {
             const pool = properShuffle(perListGloballyUnique[col].songs);
-            const picks = pool.slice(0, 15); // Take first 15 from shuffled deduplicated pool
+            const picks = pool.slice(0, playbackPickSlots);
             built.push(picks);
             colNames.push(perListGloballyUnique[col].name || `Column ${col + 1}`);
             picks.forEach(s => {

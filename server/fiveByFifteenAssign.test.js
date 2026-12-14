@@ -118,4 +118,25 @@ describe('fiveByFifteenAssign', () => {
     const softKeys = flat.map((s) => trackTitleArtistDedupKey(s)).filter(Boolean);
     assert.equal(new Set(softKeys).size, softKeys.length, 'no soft title+artist duplicates in pool');
   });
+
+  it('fills five songs per column when slots is 5', () => {
+    const playlists = [0, 1, 2, 3, 4].map((i) => ({ id: `p${i}`, name: `P${i}` }));
+    const songOrder = [];
+    for (let col = 0; col < 5; col++) {
+      for (let i = 0; i < 8; i++) {
+        songOrder.push(song(`c${col}-s${i}`, `p${col}`, `Song ${col}-${i}`, `Artist ${col}`));
+      }
+    }
+    const perList = buildPerListUnique(playlists, songOrder);
+    const { perListGloballyUnique, warnings } = assignGloballyUniqueFiveByFifteenColumns(
+      perList,
+      songOrder,
+      5,
+    );
+    assert.equal(warnings.length, 0);
+    assert.ok(perListGloballyUnique.every((pl) => pl.songs.length === 5));
+    const flat = flattenFiveByFifteenColumns(perListGloballyUnique);
+    assert.equal(flat.length, 25);
+    assert.equal(new Set(flat.map((s) => s.id)).size, 25);
+  });
 });
