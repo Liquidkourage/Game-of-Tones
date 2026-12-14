@@ -1508,8 +1508,16 @@ code {
   width: 100%;
 }
 
-.bingo-card-display.public-pattern-panel .public-pattern-panel__tempo-balls {
+.bingo-card-display.public-pattern-panel .public-pattern-panel__reveal {
   flex-shrink: 0;
+  width: 100%;
+}
+
+.bingo-card-display.public-pattern-panel .public-display-reveal-toast {
+  width: 100%;
+  max-width: 100%;
+  font-size: clamp(1.05rem, 2.2cqmin, 1.7rem);
+  padding: 8px 10px;
 }
 
 .bingo-card-header {

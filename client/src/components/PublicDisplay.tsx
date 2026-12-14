@@ -5206,36 +5206,21 @@ const PublicDisplay: React.FC = () => {
       boxShadow: '0 2px 12px rgba(0,0,0,0.28), inset 0 -3px 0 rgba(0,255,136,0.45)',
     };
     if (layoutMode === '1x75' && nonEmpty.length > 1) {
+      const blendTitle = nonEmpty.join(' · ');
       return (
-        <div
-          className="call-columns-header call-columns-header--blend"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 6,
-            justifyContent: 'center',
-            alignItems: 'center',
-          }}
-        >
-          {nonEmpty.map((name, i) => (
-            <motion.div
-              key={`blend-title-${i}`}
-              className="call-col-title"
-              style={{
-                flex: '1 1 160px',
-                maxWidth: '100%',
-                textAlign: 'center',
-                borderRadius: 10,
-              }}
-              initial={false}
-              animate={idleHeaderChipStyle}
-              transition={{ duration: 0.25 }}
-            >
-              <div className="call-playlist-name">
-                <span style={{ color: '#ffffff' }}>{name.toLocaleUpperCase()}</span>
-              </div>
-            </motion.div>
-          ))}
+        <div className="call-columns-header call-columns-header--1x75-single call-columns-header--blend">
+          <motion.div
+            key="blend-playlist-span"
+            className="call-col-title call-col-title--1x75-playlist-span"
+            style={{ textAlign: 'center', borderRadius: 10 }}
+            initial={false}
+            animate={idleHeaderChipStyle}
+            transition={{ duration: 0.25 }}
+          >
+            <div className="call-playlist-name">
+              <span style={{ color: '#ffffff' }}>{blendTitle.toLocaleUpperCase()}</span>
+            </div>
+          </motion.div>
         </div>
       );
     }
@@ -6682,31 +6667,6 @@ const PublicDisplay: React.FC = () => {
             {remoteHybridNotice}
           </motion.div>
         )}
-        {letterRevealToastEnabled && revealToast && (
-          <motion.div
-            key={`toast-${revealToast}-${totalPlayedCount}`}
-            role="status"
-            aria-live="polite"
-            initial={{ opacity: 0, scale: 0.7, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-            style={{
-              position: 'fixed',
-              top: `${headerToastTopPx}px`,
-              right: 'max(16px, env(safe-area-inset-right))',
-              left: 'auto',
-              width: 'auto',
-              maxWidth: 'min(42cqw, 520px)',
-              display: 'flex',
-              justifyContent: 'flex-end',
-              zIndex: 10000,
-              pointerEvents: 'none',
-            }}
-          >
-            <div className="public-display-reveal-toast">Revealed: {revealToast}</div>
-          </motion.div>
-        )}
       </AnimatePresence>
       <AnimatePresence>
         {isVerificationPending && (
@@ -7363,14 +7323,23 @@ const PublicDisplay: React.FC = () => {
                   {renderBingoCard()}
                 </div>
               </div>
-              {/* TEMPO balls moved here from under the QR so room code can own that slot */}
-              <div
-                className="public-pattern-panel__tempo-balls"
-                style={{ flexShrink: 0, paddingTop: 6, paddingBottom: 2 }}
-                aria-hidden
-              >
-                <PublicDisplayTempoBallRow seeds={ballAnimSeedsRef.current} variant="sidebar" />
-              </div>
+              <AnimatePresence>
+                {letterRevealToastEnabled && revealToast ? (
+                  <motion.div
+                    key={`toast-${revealToast}-${totalPlayedCount}`}
+                    className="public-pattern-panel__reveal"
+                    role="status"
+                    aria-live="polite"
+                    initial={{ opacity: 0, scale: 0.92 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.96 }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                    style={{ flexShrink: 0, paddingTop: 6, paddingBottom: 2 }}
+                  >
+                    <div className="public-display-reveal-toast">Revealed: {revealToast}</div>
+                  </motion.div>
+                ) : null}
+              </AnimatePresence>
             </motion.div>
             {/* Under pattern: Info (stats + QR + room code) */}
             <div className="info-grid">

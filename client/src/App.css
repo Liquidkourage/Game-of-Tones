@@ -711,6 +711,15 @@ body {
   word-break: break-word;
 }
 
+.App .call-columns-header--blend {
+  display: block;
+}
+
+.App .call-columns-header--blend .call-playlist-name {
+  display: block;
+  text-align: center;
+}
+
 .App .call-list-content > .call-carousel-viewport,
 .App .call-list-content > .call-carousel-viewport--static-grid,
 .App .call-list-content > .call-list {
