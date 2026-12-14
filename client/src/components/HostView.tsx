@@ -4680,12 +4680,12 @@ const HostView: React.FC = () => {
       if (data?.paused) addLog('Paused for a card check', 'info');
     });
 
-    newSocket.on('printable-verify-result', (data: { ok?: boolean; message?: string }) => {
+    newSocket.on('printable-verify-result', (data: { ok?: boolean; queued?: boolean; message?: string }) => {
       setPaperCardBusy(false);
       const message = String(data?.message || (data?.ok ? 'Card verified.' : 'That card is not a bingo yet.'));
       addLog(message, data?.ok ? 'info' : 'warn');
       showHostAckNotificationSocketRef.current({
-        title: data?.ok ? 'Paper card verified' : 'Paper card',
+        title: data?.queued ? 'Card check' : 'Paper card',
         message,
         variant: data?.ok ? 'info' : 'warning',
       });
@@ -17273,7 +17273,7 @@ const HostView: React.FC = () => {
             {paperCardBusy ? 'Checking…' : 'Verify'}
           </button>
           <span style={{ flexBasis: '100%', color: '#9fb8aa', fontSize: 12, lineHeight: 1.35 }}>
-            Middle-click pauses for a card check. Middle-click again to resume.
+            Opens the same card check as a phone bingo. Middle-click pauses; middle-click again resumes.
           </span>
         </form>
       )}
@@ -17334,7 +17334,7 @@ const HostView: React.FC = () => {
                 />
                 <strong>{pendingVerification.playerName}</strong>
                 {pendingVerification.inPerson === false ? <OnlinePlayerBadge /> : null}
-                <span>called BINGO!</span>
+                <span>{pendingVerification.paperCard ? '— paper card' : 'called BINGO!'}</span>
               </p>
               {(() => {
                 const verifyAchievements =

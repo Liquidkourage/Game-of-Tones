@@ -8029,7 +8029,7 @@ io.on('connection', (socket) => {
         });
         return;
       }
-      const result = awardPrintedCardBingo(roomId, room, entry);
+      const result = queuePrintedCardCheck(roomId, room, entry);
       socket.emit('printable-verify-result', result);
       if (result.ok) {
         io.to(roomId).emit('host-card-check', { paused: room.gameState === 'paused_for_verification' });
@@ -8132,122 +8132,81 @@ io.on('connection', (socket) => {
     };
   }
 
-  function awardPrintedCardBingo(roomId, room, entry) {
-    if (Array.isArray(room.bingoVerificationQueue) && room.bingoVerificationQueue.length > 0) {
-      return { ok: false, message: 'Finish the bingo already waiting on your screen first.' };
+  /** Open the same host card-check used for a phone bingo. Marks are the songs already called. */
+  function queuePrintedCardCheck(roomId, room, entry) {
+    const playerId = `paper:${entry.code}`;
+    const queue = Array.isArray(room.bingoVerificationQueue) ? room.bingoVerificationQueue : [];
+    if (queue.some((item) => item?.verificationData?.playerId === playerId)) {
+      return { ok: true, queued: true, message: `Card ${entry.code} is already up for a check.` };
     }
     const calledIds = calledSongIdSetForRoom(room);
     const sourceCard = bingoCardFromPrintableEntry(entry, calledIds);
-    const validationResult = validateBingoForPattern(sourceCard, room);
-    if (!validationResult || !validationResult.valid) {
-      return {
-        ok: false,
-        message: entry.awarded
-          ? `Card ${entry.code} already won, or it has not finished another open prize.`
-          : `Card ${entry.code} is not a bingo yet.`,
-      };
-    }
-    const playerName = `Card ${entry.code}`;
-    const playerId = `paper:${entry.code}`;
-    const player = { name: playerName, avatar: '', isHost: false, hasOfficialRoundWin: true };
-    if (room.gameState === 'playing') {
-      beginBingoVerificationPause(roomId, room, `paper card ${entry.code}`);
-    }
-    const matchedStages = Array.isArray(validationResult.matchedStages) ? validationResult.matchedStages : [];
-    const awardResult = applyBingoApprovalAwards(room, {
-      player,
-      playerId,
-      matchedStages,
-      continueRound: true,
-      sourceCard,
-      claimedCardId: sourceCard.cardId,
-    });
-    entry.awarded = true;
-    let winningPositions = getWinningPatternPositions(sourceCard, room, validationResult);
-    if (!Array.isArray(winningPositions) || winningPositions.length === 0) {
-      winningPositions = sourceCard.squares.filter((s) => s.marked).map((s) => s.position);
-    }
-    const winningCardPayload = {
-      size: 5,
-      squares: sourceCard.squares.map((s) => ({
-        position: s.position,
-        songId: s.songId,
-        songName: s.songName,
-        customSongName: s.customSongName,
-        artistName: s.artistName,
-        marked: !!s.marked,
-        isFreeSpace: !!s.isFreeSpace,
-      })),
+    const validationResult = validateBingoForPattern(sourceCard, room) || {
+      valid: false,
+      reason: 'Not a bingo yet',
     };
-    const bingoCalledPayload = {
+    const playerName = `Card ${entry.code}`;
+    const playedSongs = [];
+    for (const songId of calledIds) {
+      const found = Array.isArray(room.playlistSongs)
+        ? room.playlistSongs.find((song) => song && song.id === songId)
+        : null;
+      if (found) playedSongs.push({ id: found.id, name: found.name, artist: found.artist });
+    }
+    let winningPatternPositions = getWinningPatternPositions(sourceCard, room, validationResult);
+    if (!Array.isArray(winningPatternPositions)) winningPatternPositions = [];
+    const markedSquares = sourceCard.squares.filter((sq) => sq.marked);
+    const matchedStages = Array.isArray(validationResult.matchedStages) ? validationResult.matchedStages : [];
+    const verificationData = {
       playerId,
+      participantId: null,
       playerName,
       avatar: '',
-      winners: room.winners,
-      totalWinners: Array.isArray(room.winners) ? room.winners.length : 0,
-      awaitingVerification: false,
-      verified: true,
-      pattern: room.pattern || 'line',
-      winningCard: winningCardPayload,
-      winningPositions,
-      prize: awardResult.displayPrize || null,
-      roundName: awardResult.winnerRoundName || null,
-      roundNumber: room.liveNightBoardRoundNumber,
-      roundWinners: room.roundWinners,
-      showNightBoard: false,
-      continueRound: !!awardResult.keepPlaying,
-      ...(awardResult.awardedStageSummaries && awardResult.awardedStageSummaries.length
+      inPerson: true,
+      paperCard: true,
+      paperCode: entry.code,
+      playerCard: sourceCard,
+      cardId: sourceCard.cardId,
+      cardIndex: 1,
+      cardCount: 1,
+      markedSquares,
+      requiredPattern: room.pattern,
+      customMask: room.pattern === 'custom' ? Array.from(room.customPattern || []) : null,
+      playedSongs,
+      calledSongIds: Array.from(calledIds),
+      currentSongIndex: room.currentSongIndex || 0,
+      timestamp: Date.now(),
+      validationReason: validationResult.reason || (validationResult.valid ? 'Pattern complete' : 'Not a bingo yet'),
+      isValid: !!validationResult.valid,
+      winningPatternPositions,
+      winningPatternType: validationResult.type || room.pattern,
+      ...(matchedStages.length
         ? {
-            awardedStages: awardResult.awardedStageSummaries,
+            matchedStages,
             patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
           }
         : {}),
     };
-    clearNightBoardAutoHideTimer(room);
-    room.showNightBoard = false;
-    storeLastDisplayWinnerFromBingoCalled(room, bingoCalledPayload);
-    io.to(roomId).emit('bingo-called', bingoCalledPayload);
-    const hostPayload = {
-      approved: true,
-      playerName,
-      gameEnded: false,
-      roundComplete: !awardResult.keepPlaying,
-      continued: !!awardResult.keepPlaying,
-      awardedStages: awardResult.awardedStageSummaries,
-      roundWinners: room.roundWinners,
-      patternPrizeLadder: ladderForClient(room.patternPrizeLadder),
-      message: awardResult.keepPlaying
-        ? `${playerName} verified — round continues.`
-        : `${playerName} verified — round complete.`,
-      ...(!awardResult.keepPlaying
-        ? { options: { nextRound: true, endGame: true, changePattern: true, changePlaylists: true } }
-        : {}),
+    const showingNow = queue.length === 0;
+    if (showingNow && room.gameState === 'playing') {
+      beginBingoVerificationPause(roomId, room, `paper card ${entry.code}`);
+    }
+    enqueueBingoVerification(io, room, roomId, verificationData, playerName);
+    if (showingNow) {
+      io.to(roomId).emit('bingo-verification-pending', {
+        playerId,
+        playerName,
+        awaitingVerification: true,
+      });
+    }
+    routineServerLog(`📄 Paper card ${entry.code} opened for host check in room ${roomId}`);
+    return {
+      ok: true,
+      queued: true,
+      message: showingNow
+        ? `Card ${entry.code} is up for a check.`
+        : `Card ${entry.code} is queued behind the current check.`,
     };
-    let hostsNotified = 0;
-    room.players.forEach((playerData, hostSocketId) => {
-      if (!playerData.isHost) return;
-      const hostSocket = io.sockets.sockets.get(hostSocketId);
-      if (!hostSocket) return;
-      hostSocket.emit('bingo-verified', hostPayload);
-      hostSocket.emit('host-card-check', { paused: false });
-      hostsNotified += 1;
-    });
-    if (hostsNotified === 0 && room.host) {
-      const fallback = io.sockets.sockets.get(room.host);
-      if (fallback) fallback.emit('bingo-verified', hostPayload);
-    }
-    if (awardResult.keepPlaying) {
-      if (room.gameState === 'paused_for_verification') {
-        resumeGameAfterVerificationQueueEmpty(roomId, room, 'Paper card verified — round continues');
-      }
-    } else {
-      room.gameState = 'round_complete';
-      clearRoomTimer(roomId);
-      clearPlaybackWatcher(roomId);
-    }
-    scheduleLiveRoomSnapshot(roomId);
-    routineServerLog(`📄 Paper card ${entry.code} verified in room ${roomId}`);
-    return { ok: true, message: hostPayload.message };
   }
 
   socket.on('request-printable-cards', (data = {}) => {
@@ -9428,6 +9387,19 @@ io.on('connection', (socket) => {
       }
     }
 
+    if (!player && headData.paperCard) {
+      resolvedPlayerId = headData.playerId;
+      player = {
+        name: headData.playerName || `Card ${headData.paperCode || ''}`,
+        avatar: '',
+        isHost: false,
+        paperCard: true,
+        bingoCard: headData.playerCard || null,
+        hasOfficialBingoWin: false,
+        hasOfficialRoundWin: false,
+      };
+    }
+
     if (!player) {
       routineServerLog(
         `verify-bingo: dropping stale queue head ${headData.playerName || headData.playerId} — player gone`,
@@ -9464,6 +9436,10 @@ io.on('connection', (socket) => {
       player.hasOfficialRoundWin = true;
       if (!keepPlayingEarly) {
         player.hasOfficialBingoWin = true;
+      }
+      if (player.paperCard && headData.paperCode) {
+        const printed = ensurePrintableCardRegistry(room).find((row) => row && row.code === headData.paperCode);
+        if (printed) printed.awarded = true;
       }
       
       // Current song already marked as played during bingo call
@@ -9610,7 +9586,7 @@ io.on('connection', (socket) => {
         // Ladder: card can still chase remaining stages — only stage-DQ, not full card DQ.
         if (!ladderActive || !stagesRemain) {
           disqualifyPlayerBingoCard(player, dqCardId);
-        } else if (sourceCard) {
+        } else if (sourceCard && !player.paperCard) {
           markCardDisqualifiedStages(sourceCard, awardedStageIds);
           // Persist card DQ stages back into room maps
           const cards = playerBingoCards.asBingoCardList(
