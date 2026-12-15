@@ -1669,9 +1669,12 @@ const PublicDisplay: React.FC = () => {
   const carouselViewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportWidth, setViewportWidth] = useState<number>(0);
   const [playlistNames, setPlaylistNames] = useState<string[]>([]);
+  /** columns = five playlist headers. one_list = one title line, even when several playlists are blended. */
+  const [headerPoolLayout, setHeaderPoolLayout] = useState<'columns' | 'one_list' | null>(null);
+  const headerPoolLayoutRef = useRef<'columns' | 'one_list' | null>(null);
 
   const columnCallListLayout = useMemo((): boolean => {
-    if (callListMode === 'grouped') return false;
+    if (headerPoolLayout === 'one_list' || callListMode === 'grouped') return false;
     const trimmedPlaylistCount = playlistNames.filter((n) => String(n || '').trim()).length;
     const cols = authoritativeFiveBy15Columns(fiveBy15Columns, fiveBy15ColumnsRef.current);
     if (!cols || cols.length !== 5) return false;
@@ -1682,9 +1685,9 @@ const PublicDisplay: React.FC = () => {
       const poolSet = new Set(cols.flat());
       if (!played.some((id) => poolSet.has(id))) return false;
     }
-    if (callListMode === '5x15') return true;
+    if (headerPoolLayout === 'columns' || callListMode === '5x15') return true;
     return trimmedPlaylistCount === 5;
-  }, [callListMode, fiveBy15Columns, playlistNames, playedOrderRevision]);
+  }, [callListMode, fiveBy15Columns, headerPoolLayout, playlistNames, playedOrderRevision]);
   /** Columns to render for 5×15 layout: server fiveby15-pool only (not play-order flat ids). */
   const layoutFiveColumns = useMemo((): string[][] | null => {
     return authoritativeFiveBy15Columns(fiveBy15Columns, fiveBy15ColumnsRef.current);
@@ -2252,26 +2255,40 @@ const PublicDisplay: React.FC = () => {
 
     /** Once fiveby15-pool columns are live, room-state must not overwrite from mix order.
      *  round-display-meta may force-apply (server already keeps live-play names locked to columns). */
-    const applyPlaylistNamesFromDisplayMeta = (names: unknown, opts?: { force?: boolean }) => {
+    const rememberHeaderPoolLayout = (raw: unknown) => {
+      if (raw !== 'columns' && raw !== 'one_list') return;
+      headerPoolLayoutRef.current = raw;
+      setHeaderPoolLayout(raw);
+    };
+
+    const applyPlaylistNamesFromDisplayMeta = (
+      names: unknown,
+      opts?: { force?: boolean; poolLayout?: unknown },
+    ) => {
+      if (opts?.poolLayout === 'columns' || opts?.poolLayout === 'one_list') {
+        rememberHeaderPoolLayout(opts.poolLayout);
+      }
       if (!Array.isArray(names)) return;
       const sliced = names.slice(0, 12).map((name) => String(name ?? ''));
       const trimmed = sliced.filter((name) => name.trim()).length;
       if (!trimmed) return;
-      // A single title is the 1×75 bar. Don't let leftover 5×15 columns block it.
-      if (trimmed !== 5) {
+      const layout = headerPoolLayoutRef.current;
+      // A round that is not five columns is one title line. Drop leftover column headers.
+      if (layout === 'one_list' || (layout == null && trimmed !== 5)) {
         setFiveBy15Columns(null);
         fiveBy15ColumnsRef.current = null;
         setPlaylistNames(sliced.filter((name) => name.trim()));
         return;
       }
       if (
+        layout !== 'columns' &&
         !opts?.force &&
         fiveBy15ColumnsRef.current &&
         fiveBy15ColumnsRef.current.length === 5
       ) {
         return;
       }
-      setPlaylistNames(sliced);
+      setPlaylistNames(sliced.slice(0, 5));
     };
 
     // Connection event handlers
@@ -2491,7 +2508,9 @@ const PublicDisplay: React.FC = () => {
           if (typeof payload.currentRoundPrize === 'string' && payload.currentRoundPrize.trim()) {
             setCurrentRoundPrize(payload.currentRoundPrize.trim());
           }
-          applyPlaylistNamesFromDisplayMeta(payload.currentRoundPlaylistNames);
+          applyPlaylistNamesFromDisplayMeta(payload.currentRoundPlaylistNames, {
+            poolLayout: payload.poolLayout,
+          });
           if (payload.showNightBoard !== undefined) {
             setShowNightBoard(!!payload.showNightBoard);
           }
@@ -2799,8 +2818,6 @@ const PublicDisplay: React.FC = () => {
         setOneBy75Ids(nextIds);
         oneBy75IdsRef.current = nextIds;
         poolOrderFingerprintRef.current = nextIds.join('\0');
-        setFiveBy15Columns(null);
-        fiveBy15ColumnsRef.current = null;
 
         if (poolChanged) {
           // Mid-round pool re-emit must not wipe letters that already showed on call cards.
@@ -2822,13 +2839,19 @@ const PublicDisplay: React.FC = () => {
           }
         }
 
-        if (nameN >= 1 && Array.isArray(data?.names)) {
-          setPlaylistNames(
-            data.names
-              .slice(0, 12)
-              .map((name: unknown) => String(name ?? ''))
-              .filter((name: string) => name.trim()),
-          );
+        if (headerPoolLayoutRef.current === 'columns') {
+          // Five-column rounds keep their column headers. This flat pool must not merge them.
+        } else {
+          setFiveBy15Columns(null);
+          fiveBy15ColumnsRef.current = null;
+          if (nameN >= 1 && Array.isArray(data?.names)) {
+            setPlaylistNames(
+              data.names
+                .slice(0, 12)
+                .map((name: unknown) => String(name ?? ''))
+                .filter((name: string) => name.trim()),
+            );
+          }
         }
       }
     });
@@ -3303,7 +3326,9 @@ const PublicDisplay: React.FC = () => {
       snippetCountdownSongIdRef.current = null;
       clearPoolLayoutState();
       // Pool cleared above — safe to seed headers from game-started until fiveby15-pool arrives.
-      applyPlaylistNamesFromDisplayMeta(data?.currentRoundPlaylistNames);
+      applyPlaylistNamesFromDisplayMeta(data?.currentRoundPlaylistNames, {
+        poolLayout: data?.poolLayout,
+      });
       ensureGrid();
       // Always request sync to ensure we have columns and latest state
       // Use longer delay to ensure server has finished generating cards and emitting columns
@@ -3557,7 +3582,10 @@ const PublicDisplay: React.FC = () => {
       }
       // Force: prep round switches must update headers even if prior fiveby15-pool columns linger
       // until round-pool-cleared / re-finalize arrives.
-      applyPlaylistNamesFromDisplayMeta(data?.currentRoundPlaylistNames, { force: true });
+      applyPlaylistNamesFromDisplayMeta(data?.currentRoundPlaylistNames, {
+        force: true,
+        poolLayout: data?.poolLayout,
+      });
     });
 
     newSocket.on('mix-finalized', (payload: any) => {
@@ -3567,8 +3595,12 @@ const PublicDisplay: React.FC = () => {
         const names = Array.isArray(payload?.playlists) ? payload.playlists.map((p: any) => String(p?.name || '')) : [];
         const nameN = names.filter((x: string) => String(x || '').trim()).length;
         const listN = Array.isArray(payload?.songList) ? payload.songList.length : 0;
+        if (payload?.poolLayout === 'columns' || payload?.poolLayout === 'one_list') {
+          headerPoolLayoutRef.current = payload.poolLayout;
+          setHeaderPoolLayout(payload.poolLayout);
+        }
         setPlaylistNames(names);
-        if (nameN !== 5) {
+        if (headerPoolLayoutRef.current === 'one_list' || (headerPoolLayoutRef.current == null && nameN !== 5)) {
           setFiveBy15Columns(null);
           fiveBy15ColumnsRef.current = null;
         }
@@ -5197,15 +5229,15 @@ const PublicDisplay: React.FC = () => {
     if (nonEmpty.length === 0) return null;
 
     const letters = bingoColumnLetters.length === 5 ? bingoColumnLetters.split('') : ['B', 'I', 'N', 'G', 'O'];
-    const slotCount =
-      layoutMode === '5x15' ? 5 : Math.min(5, Math.max(1, nonEmpty.length));
-    const singleOneBy75 = layoutMode === '1x75' && slotCount === 1;
     const idleHeaderChipStyle = {
       backgroundColor: 'rgba(139,92,246,0.14)',
       border: '2px solid rgba(139,92,246,0.3)',
       boxShadow: '0 2px 12px rgba(0,0,0,0.28), inset 0 -3px 0 rgba(0,255,136,0.45)',
     };
-    if (layoutMode === '1x75' && nonEmpty.length > 1) {
+    // Five column headers only for a five-column round. Every other round is one title line.
+    const fiveColumnHeaders =
+      headerPoolLayout === 'columns' || (headerPoolLayout == null && layoutMode === '5x15');
+    if (!fiveColumnHeaders) {
       const blendTitle = nonEmpty.join(' · ');
       return (
         <div className="call-columns-header call-columns-header--1x75-single call-columns-header--blend">
@@ -5224,6 +5256,9 @@ const PublicDisplay: React.FC = () => {
         </div>
       );
     }
+    const slotCount = 5;
+    const singleOneBy75 = false;
+    layoutMode = '5x15';
     /** Round mix (one playlist) still uses five carousel columns — title spans the full width. */
     const spanPlaylistTitleFullWidth =
       singleOneBy75 || (layoutMode === '5x15' && nonEmpty.length === 1);

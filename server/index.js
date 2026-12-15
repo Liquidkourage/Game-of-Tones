@@ -1214,7 +1214,10 @@ function playlistsPublicSummary(playlists) {
  * (Room-wide songList was console-logged on player devices and enabled pool cheating.)
  */
 function emitMixFinalized(roomId, room, hostSocket, playlists, songList) {
-  const summary = { playlists: playlistsPublicSummary(playlists) };
+  const summary = {
+    playlists: playlistsPublicSummary(playlists),
+    poolLayout: room?.poolLayout === 'columns' ? 'columns' : 'one_list',
+  };
   io.to(roomId).emit('mix-finalized', summary);
   if (hostSocket) {
     hostSocket.emit('mix-finalized', {
@@ -4535,6 +4538,22 @@ function hideSponsorScreen(room) {
   return true;
 }
 
+/** Public playlist header: five column titles, or one line when the round is not in column mode. */
+function publicHeaderLayout(room) {
+  if (roomIsLivePlay(room)) {
+    if (room?.poolLayout === 'one_list') return 'one_list';
+    if (room?.poolLayout === 'columns') return 'columns';
+    const five =
+      Array.isArray(room?.fiveByFifteenColumnsIds) && room.fiveByFifteenColumnsIds.length === 5;
+    return five ? 'columns' : 'one_list';
+  }
+  if (room?.displayPoolLayout === 'columns' || room?.displayPoolLayout === 'one_list') {
+    return room.displayPoolLayout;
+  }
+  if (room?.poolLayout === 'columns') return 'columns';
+  return 'one_list';
+}
+
 function publicDisplayRoomStateExtras(room) {
   const pending =
     room.gameState === 'paused_for_verification' &&
@@ -4558,6 +4577,7 @@ function publicDisplayRoomStateExtras(room) {
     currentRoundName: roundName || null,
     currentRoundPrize: prize || null,
     currentRoundPlaylistNames: playlistNames,
+    poolLayout: publicHeaderLayout(room),
     showNightBoard: room.showNightBoard === true,
     sponsorScreen: sponsorScreenForClient(room),
     // Null when this round has no ladder, so a sync cannot leave the previous round's prizes up.
@@ -8889,6 +8909,9 @@ io.on('connection', (socket) => {
       } else {
         room.currentRoundPlaylistNames = sanitizeRoundPlaylistNames(data.playlistNames);
       }
+      if (!roomIsLivePlay(room) && (data.poolLayout === 'columns' || data.poolLayout === 'one_list')) {
+        room.displayPoolLayout = data.poolLayout;
+      }
       // Prep and between rounds follow the round the host is looking at.
       // A live round keeps the prizes already in play.
       let clearWinnerOverlay = false;
@@ -8909,6 +8932,7 @@ io.on('connection', (socket) => {
         currentRoundName: room.currentRoundName || null,
         currentRoundPrize: room.currentRoundPrize || null,
         currentRoundPlaylistNames: authoritativeRoundPlaylistNames(room),
+        poolLayout: publicHeaderLayout(room),
         patternPrizeLadder: displayLadder && displayLadder.length >= 2 ? displayLadder : null,
         ...(clearWinnerOverlay ? { clearWinnerOverlay: true } : {}),
       };
@@ -11232,6 +11256,7 @@ io.on('connection', (socket) => {
           currentRoundName: room.currentRoundName || null,
           currentRoundPrize: room.currentRoundPrize || null,
           currentRoundPlaylistNames: authoritativeRoundPlaylistNames(room),
+          poolLayout: publicHeaderLayout(room),
           showNightBoard: false,
           roundWinners: room.roundWinners || [],
           sponsorScreen: sponsorScreenForClient(room),

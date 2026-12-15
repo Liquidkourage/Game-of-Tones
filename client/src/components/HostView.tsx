@@ -10824,6 +10824,7 @@ const HostView: React.FC = () => {
       roundName: r.name || `Round ${idx + 1}`,
       prize: typeof r.prize === 'string' ? r.prize.trim() : '',
       playlistNames: (r.playlistNames || []).slice(0, 12),
+      poolLayout: roundPoolLayout(r.poolLayout, (r.playlistIds || []).length),
       patternPrizeLadder: ladderIsActiveClient(r.patternPrizeLadder) ? r.patternPrizeLadder : null,
     });
   }, [socket, roomId]);
@@ -10842,7 +10843,14 @@ const HostView: React.FC = () => {
     displayMetaRoundIndex >= 0 ? eventRounds[displayMetaRoundIndex]?.name ?? '' : '';
   const activeRoundDisplayPlaylistNames =
     displayMetaRoundIndex >= 0
-      ? (eventRounds[displayMetaRoundIndex]?.playlistNames || []).slice(0, 5).join('\0')
+      ? (eventRounds[displayMetaRoundIndex]?.playlistNames || []).slice(0, 12).join('\0')
+      : '';
+  const activeRoundDisplayLayout =
+    displayMetaRoundIndex >= 0
+      ? roundPoolLayout(
+          eventRounds[displayMetaRoundIndex]?.poolLayout,
+          eventRounds[displayMetaRoundIndex]?.playlistIds?.length ?? 0,
+        )
       : '';
   const activeRoundDisplayLadderKey =
     displayMetaRoundIndex >= 0
@@ -10860,6 +10868,7 @@ const HostView: React.FC = () => {
     activeRoundDisplayName,
     activeRoundDisplayPrize,
     activeRoundDisplayPlaylistNames,
+    activeRoundDisplayLayout,
     activeRoundDisplayLadderKey,
     syncRoundDisplayMeta,
   ]);
