@@ -45,6 +45,58 @@ function approve(room, card, { continueRound, playerName = 'Alex' } = {}) {
   });
 }
 
+describe('night board round numbers', () => {
+  const { alignNightBoardRounds, nextNightRoundNumber } = require('./applyPrizeLadderApproval');
+
+  it('six games with several prizes each are rounds 1 through 6, not round 13', () => {
+    const counts = [3, 1, 1, 3, 4, 1];
+    const room = { roundWinners: [], nightRoundsPlayed: 0, liveNightBoardRoundNumber: null };
+    const names = ['Moody', 'deco', 'Andrew8500', 'Teamangle003', 'Kev', 'Mez', 'StitchinStacey'];
+    let nameIdx = 0;
+    for (const count of counts) {
+      const nightRound = nextNightRoundNumber(room);
+      room.liveNightBoardRoundNumber = nightRound;
+      room.nightRoundsPlayed = nightRound;
+      for (let i = 0; i < count; i++) {
+        room.roundWinners.push({
+          roundNumber: nightRound,
+          playerName: names[nameIdx % names.length],
+          prize: 'Extra request next week',
+        });
+        nameIdx += 1;
+      }
+    }
+    assert.deepEqual(
+      [...new Set(room.roundWinners.map((row) => row.roundNumber))],
+      [1, 2, 3, 4, 5, 6],
+    );
+    assert.equal(room.roundWinners[room.roundWinners.length - 1].roundNumber, 6);
+    assert.equal(room.roundWinners.length, 13);
+
+    const poisoned = {
+      roundWinners: room.roundWinners.map((row, idx) => ({
+        ...row,
+        roundNumber: [1, 1, 1, 4, 5, 6, 6, 6, 9, 9, 9, 9, 13][idx],
+        roundName: `Round ${[1, 1, 1, 4, 5, 6, 6, 6, 9, 9, 9, 9, 13][idx]} · T`,
+      })),
+      liveNightBoardRoundNumber: 13,
+    };
+    alignNightBoardRounds(poisoned);
+    assert.equal(poisoned.roundWinners[poisoned.roundWinners.length - 1].roundNumber, 6);
+    assert.equal(poisoned.roundWinners[poisoned.roundWinners.length - 1].roundName, 'Round 6 · T');
+    assert.equal(poisoned.liveNightBoardRoundNumber, 6);
+    assert.equal(nextNightRoundNumber(poisoned), 7);
+  });
+
+  it('starting again before anyone wins does not skip a number', () => {
+    const room = { roundWinners: [], nightRoundsPlayed: 0, liveNightBoardRoundNumber: null };
+    const first = nextNightRoundNumber(room);
+    room.liveNightBoardRoundNumber = first;
+    room.nightRoundsPlayed = first;
+    assert.equal(nextNightRoundNumber(room), 1);
+  });
+});
+
 describe('applyPrizeLadderApproval — host approve path', () => {
   it('2-line card awards both 1-line and 2-line stages and keeps playing', () => {
     const card = makeGridCard();

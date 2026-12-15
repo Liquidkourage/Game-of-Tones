@@ -16,6 +16,59 @@ function sanitizeRoundNameText(raw) {
   return String(raw).trim().slice(0, 80);
 }
 
+function positiveRoundNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+/**
+ * Each prize is one line. The next game used to be numbered from how many
+ * lines were already on the board, so six games showed up as Round 13.
+ * Renumber those lines in the order the games were played.
+ * @returns {number} how many games are already on the board
+ */
+function alignNightBoardRounds(room) {
+  if (!room) return 0;
+  const winners = Array.isArray(room.roundWinners) ? room.roundWinners : [];
+  const order = [];
+  for (const row of winners) {
+    const n = positiveRoundNumber(row && row.roundNumber);
+    if (n && !order.includes(n)) order.push(n);
+  }
+  const map = new Map(order.map((n, i) => [n, i + 1]));
+  for (const row of winners) {
+    const n = positiveRoundNumber(row && row.roundNumber);
+    const next = n ? map.get(n) : 0;
+    if (!next || next === n) continue;
+    row.roundNumber = next;
+    if (typeof row.roundName === 'string') {
+      row.roundName = row.roundName.replace(new RegExp(`^Round ${n}\\b`), `Round ${next}`);
+    }
+  }
+  const played = order.length;
+  const stored = positiveRoundNumber(room.nightRoundsPlayed);
+  if (stored < played) room.nightRoundsPlayed = played;
+  const live = positiveRoundNumber(room.liveNightBoardRoundNumber);
+  if (live && map.has(live)) room.liveNightBoardRoundNumber = map.get(live);
+  return positiveRoundNumber(room.nightRoundsPlayed) || played;
+}
+
+/**
+ * Number for the game Start is about to run.
+ * A second Start before anyone has won that game keeps the same number.
+ */
+function nextNightRoundNumber(room) {
+  alignNightBoardRounds(room);
+  const gamesWithWinners = new Set(
+    (Array.isArray(room?.roundWinners) ? room.roundWinners : [])
+      .map((row) => positiveRoundNumber(row && row.roundNumber))
+      .filter(Boolean),
+  ).size;
+  const started = positiveRoundNumber(room?.nightRoundsPlayed);
+  if (started > gamesWithWinners) return started;
+  return gamesWithWinners + 1;
+}
+
 function markCardDisqualifiedStages(card, stageIds) {
   if (!card || !Array.isArray(stageIds) || stageIds.length === 0) return;
   if (!Array.isArray(card.disqualifiedStageIds)) card.disqualifiedStageIds = [];
@@ -60,12 +113,14 @@ function applyBingoApprovalAwards(room, opts) {
   const atMs = Number.isFinite(Number(opts.atMs)) ? Number(opts.atMs) : Date.now();
 
   if (!room.roundWinners) room.roundWinners = [];
+  alignNightBoardRounds(room);
+  if (typeof room.liveNightBoardRoundNumber !== 'number' || room.liveNightBoardRoundNumber <= 0) {
+    const played = positiveRoundNumber(room.nightRoundsPlayed);
+    room.liveNightBoardRoundNumber = played > 0 ? played : 1;
+  }
   const winnerRoundName =
     sanitizeRoundNameText(room.currentRoundName || '') ||
-    `Round ${(room.roundWinners.length || 0) + 1}`;
-  if (typeof room.liveNightBoardRoundNumber !== 'number') {
-    room.liveNightBoardRoundNumber = (room.roundWinners.length || 0) + 1;
-  }
+    `Round ${room.liveNightBoardRoundNumber}`;
 
   const ladderActive = ladderIsActive(room);
   const awardedStageIds = [];
@@ -159,6 +214,8 @@ function applyBingoApprovalAwards(room, opts) {
 
 module.exports = {
   applyBingoApprovalAwards,
+  alignNightBoardRounds,
+  nextNightRoundNumber,
   markCardDisqualifiedStages,
   sanitizeRoundNameText,
 };

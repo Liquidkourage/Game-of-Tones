@@ -94,6 +94,8 @@ const {
 } = require('./game/patternPrizeLadder');
 const {
   applyBingoApprovalAwards,
+  alignNightBoardRounds,
+  nextNightRoundNumber,
   markCardDisqualifiedStages,
 } = require('./game/applyPrizeLadderApproval');
 const callState = require('./game/callState');
@@ -9962,8 +9964,8 @@ io.on('connection', (socket) => {
             avatar: typeof player.avatar === 'string' ? player.avatar : '',
             gameEnded: false,
             roundComplete: true,
-            roundNumber: room.roundWinners.length,
-            message: `Round ${room.roundWinners.length} complete - ${player.name} wins!`,
+            roundNumber: room.liveNightBoardRoundNumber || room.nightRoundsPlayed || 1,
+            message: `Round ${room.liveNightBoardRoundNumber || room.nightRoundsPlayed || 1} complete - ${player.name} wins!`,
             options: {
               nextRound: true,
               endGame: true,
@@ -9979,15 +9981,17 @@ io.on('connection', (socket) => {
       io.to(roomId).emit('bingo-verification-cleared', { reason: 'bingo_approved' });
 
       // Notify all clients that round is complete (not game ended)
+      const completedRoundNumber =
+        room.liveNightBoardRoundNumber || room.nightRoundsPlayed || 1;
       io.to(roomId).emit('round-complete', { 
         roomId, 
         winner: player.name,
-        roundNumber: room.roundWinners.length,
+        roundNumber: completedRoundNumber,
         roundWinners: room.roundWinners,
         prize: winnerPrize || null,
         roundName: winnerRoundName || null,
         showNightBoard: false,
-        message: `Round ${room.roundWinners.length} complete! Waiting for next round...`
+        message: `Round ${completedRoundNumber} complete! Waiting for next round...`
       });
 
       // Pop confirmed winner from FIFO queue; dismiss anyone still waiting (same round ended)
@@ -10164,6 +10168,7 @@ io.on('connection', (socket) => {
     room.bingoVerificationQueue = [];
     room.roundWinners = [];
     room.liveNightBoardRoundNumber = null;
+    room.nightRoundsPlayed = 0;
     room.showNightBoard = false;
     clearNightBoardAutoHideTimer(room);
     clearPublicDisplaySessionState(room);
@@ -10221,7 +10226,7 @@ io.on('connection', (socket) => {
       routineServerLog(`✅ start-next-round: Game state is ${room.gameState} - proceeding with reset`);
     }
     
-    routineServerLog(`🔄 Host starting FRESH round ${(room.roundWinners?.length || 0) + 1} for room ${roomId}`);
+    routineServerLog(`🔄 Host starting a fresh round for room ${roomId}`);
     
     // CRITICAL: Clean up all active timers and watchers BEFORE reset
     clearRoomTimer(roomId);
@@ -10332,10 +10337,11 @@ io.on('connection', (socket) => {
     routineServerLog(`🔄 Room ${roomId} reset to setup state, keeping ${room.players.size} players and Spotify connection`);
     
     // Notify all clients that we're starting fresh
+    const upcomingRound = nextNightRoundNumber(room);
     io.to(roomId).emit('next-round-reset', {
-      message: `Round ${roundWinnersToKeep.length + 1} - Fresh Setup!`,
-      roundNumber: roundWinnersToKeep.length + 1,
-      totalRounds: roundWinnersToKeep.length,
+      message: `Round ${upcomingRound} - Fresh Setup!`,
+      roundNumber: upcomingRound,
+      totalRounds: room.nightRoundsPlayed || roundWinnersToKeep.length,
       roundWinners: roundWinnersToKeep,
       showNightBoard: false,
       currentRoundName: null,
@@ -10358,13 +10364,13 @@ io.on('connection', (socket) => {
     // Include clearCard flag so players know to clear their cards completely
     io.to(roomId).emit('game-restarted', {
       roomId,
-      roundNumber: roundWinnersToKeep.length + 1,
+      roundNumber: upcomingRound,
       message: 'New round starting - fresh setup!',
       clearCard: true, // Signal that cards should be cleared (will be regenerated)
       resetToSetup: true
     });
     
-    routineServerLog(`✅ Fresh round ${roundWinnersToKeep.length + 1} setup ready for room ${roomId}`);
+    routineServerLog(`✅ Fresh round ${upcomingRound} setup ready for room ${roomId}`);
   });
 
   // NEW: Host ends the entire multi-round game session
@@ -10792,7 +10798,7 @@ io.on('connection', (socket) => {
         }
         room.selectedDeviceId = deviceId; // Store the selected device ID
         room.randomStarts = randomStarts || 'none';
-        room.currentRoundName = sanitizeRoundNameText(incomingRoundName) || `Round ${(room.roundWinners?.length || 0) + 1}`;
+        room.currentRoundName = sanitizeRoundNameText(incomingRoundName) || '';
         room.currentRoundPrize = sanitizeRoundPrizeText(incomingRoundPrize);
         {
           const fromPlaylists = sanitizeRoundPlaylistNames(
@@ -10832,7 +10838,10 @@ io.on('connection', (socket) => {
             p.disqualifiedCardIds = [];
           });
         }
-        room.liveNightBoardRoundNumber = (Array.isArray(room.roundWinners) ? room.roundWinners.length : 0) + 1;
+        const nightRound = nextNightRoundNumber(room);
+        room.liveNightBoardRoundNumber = nightRound;
+        room.nightRoundsPlayed = nightRound;
+        if (!room.currentRoundName) room.currentRoundName = `Round ${nightRound}`;
         clearPublicDisplaySessionState(room);
         room.currentSongIndex = 0;
         room.round = (room.round || 0) + 1;

@@ -3,6 +3,8 @@
  * Excludes socket ids, timer handles, and Spotify service objects.
  */
 
+const { alignNightBoardRounds } = require('./applyPrizeLadderApproval');
+
 const LIVE_GAME_STATES = new Set([
   'playing',
   'paused',
@@ -48,6 +50,7 @@ const PLAIN_FIELDS = [
   'patternComposite',
   'patternPrizeLadder',
   'liveNightBoardRoundNumber',
+  'nightRoundsPlayed',
   'showNightBoard',
   'letterRevealIntervalSec',
   'publicDisplayTitleRevealMode',
@@ -215,6 +218,10 @@ function hydrateRoom(state) {
     patternPrizeLadder: Array.isArray(state.patternPrizeLadder) ? state.patternPrizeLadder : null,
     liveNightBoardRoundNumber:
       typeof state.liveNightBoardRoundNumber === 'number' ? state.liveNightBoardRoundNumber : null,
+    nightRoundsPlayed:
+      typeof state.nightRoundsPlayed === 'number' && state.nightRoundsPlayed > 0
+        ? Math.round(state.nightRoundsPlayed)
+        : 0,
     showNightBoard: state.showNightBoard === true,
     letterRevealIntervalSec: state.letterRevealIntervalSec,
     publicDisplayTitleRevealMode: state.publicDisplayTitleRevealMode,
@@ -274,6 +281,7 @@ function hydrateRoom(state) {
     if (cid && value != null) room.clientCards.set(cid, value);
   }
 
+  alignNightBoardRounds(room);
   return room;
 }
 
