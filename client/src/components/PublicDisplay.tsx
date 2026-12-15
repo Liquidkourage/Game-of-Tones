@@ -76,6 +76,8 @@ import {
   getPatternDisplayName,
 } from '../patternDefinitions';
 import {
+  canonicalStagePattern,
+  defaultStageLabel,
   ladderIsActiveClient,
   normalizePatternPrizeLadder,
   type PatternPrizeStage,
@@ -188,6 +190,56 @@ function positionsForLinePredicateIndex(lineIdx: number): string[] {
     }
   }
   return out;
+}
+
+const BUILT_IN_SHAPE_POSITIONS: Record<string, string[]> = {
+  four_corners: ['0-0', '0-4', '4-0', '4-4'],
+  x: ['0-0', '1-1', '2-2', '3-3', '4-4', '0-4', '1-3', '3-1', '4-0'],
+  t: ['0-0', '0-1', '0-2', '0-3', '0-4', '1-2', '2-2', '3-2', '4-2'],
+  l: ['0-0', '1-0', '2-0', '3-0', '4-0', '4-1', '4-2', '4-3', '4-4'],
+  u: ['0-0', '1-0', '2-0', '3-0', '4-0', '0-4', '1-4', '2-4', '3-4', '4-4', '4-1', '4-2', '4-3'],
+  plus: ['2-0', '2-1', '2-2', '2-3', '2-4', '0-2', '1-2', '3-2', '4-2'],
+};
+
+function stageMaskPositions(mask: boolean[][] | string[] | undefined): string[] {
+  if (!Array.isArray(mask) || mask.length === 0) return [];
+  if (typeof mask[0] === 'string') return (mask as string[]).map((pos) => String(pos));
+  const out: string[] = [];
+  (mask as boolean[][]).forEach((row, r) => {
+    if (!Array.isArray(row)) return;
+    row.forEach((cell, c) => {
+      if (cell) out.push(`${r}-${c}`);
+    });
+  });
+  return out;
+}
+
+/** Squares the public card should light for one staged prize. */
+function ladderStageHighlightPositions(stage: PatternPrizeStage): string[] {
+  const pat = canonicalStagePattern(stage.pattern);
+  if (pat === 'full_card') {
+    const all: string[] = [];
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 5; c++) all.push(`${r}-${c}`);
+    }
+    return all;
+  }
+  if (pat === 'custom') {
+    const positions = stageMaskPositions(stage.customMask);
+    if (!positions.length) return [];
+    return customMaskHighlightPositions(positions, {
+      matchReverse: !!stage.customMatchReverse,
+      matchAllowRotation: !!stage.customMatchAllowRotation,
+      matchAllowMirror: !!stage.customMatchAllowMirror,
+      matchAnywhere: false,
+    });
+  }
+  if (pat === 'line') {
+    const tuples = buildLinePatternDemoTuples(normalizeLinesRequired(stage.linesRequired ?? 1));
+    const tuple = tuples[0] ?? [0];
+    return tuple.flatMap((idx) => positionsForLinePredicateIndex(idx));
+  }
+  return BUILT_IN_SHAPE_POSITIONS[pat] || [];
 }
 
 /** Indices 0–4 = rows top→bottom; 5–9 = columns B–O left→right; 10 = \\ diag, 11 = / diag. */
@@ -1478,9 +1530,12 @@ const PublicDisplay: React.FC = () => {
   /** Cycle orientation variants (custom) or clause highlights (composite) on the projector wall. */
   const [customPatternDemoIndex, setCustomPatternDemoIndex] = useState(0);
   const [compositePatternDemoIndex, setCompositePatternDemoIndex] = useState(0);
+  /** Staged prizes take turns on the public card. The room pattern alone stays on the first stage. */
+  const [ladderPatternDemoIndex, setLadderPatternDemoIndex] = useState(0);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
   const customDemoIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const compositeDemoIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const ladderDemoIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const [gameState, setGameState] = useState<GameState>({
     isPlaying: false,
     currentSong: null,
@@ -1846,6 +1901,19 @@ const PublicDisplay: React.FC = () => {
     const deduped = dedupeCompositeDemoSequences(items);
     return deduped.length >= 2 ? deduped : [];
   }, [patternComposite]);
+
+  const ladderDemoFrames = useMemo(() => {
+    if (!ladderIsActiveClient(patternPrizeLadder) || !patternPrizeLadder) return [];
+    return patternPrizeLadder
+      .map((stage) => ({
+        id: stage.id,
+        label: defaultStageLabel(stage),
+        positions: ladderStageHighlightPositions(stage),
+      }))
+      .filter((frame) => frame.positions.length > 0);
+  }, [patternPrizeLadder]);
+
+  const ladderDemoKey = ladderDemoFrames.map((frame) => frame.id).join('|');
 
   const compositeDemoCycleMs = useMemo(() => {
     const n = compositeDemoSequences.length;
@@ -4899,7 +4967,11 @@ const PublicDisplay: React.FC = () => {
   // Legacy "Pattern: …" form for any remaining non-header uses
   const getPatternName = () => `Pattern: ${getPatternShortName()}`;
 
-  const patternHeaderLabel = getPatternShortName();
+  const ladderSpotlight =
+    ladderDemoFrames.length >= 2
+      ? ladderDemoFrames[ladderPatternDemoIndex % ladderDemoFrames.length]
+      : null;
+  const patternHeaderLabel = ladderSpotlight ? ladderSpotlight.label : getPatternShortName();
   const roundHeaderLabel = (currentRoundName || '').trim();
 
   const patternLabelForWinnerModal = (p: string) => {
@@ -4932,6 +5004,9 @@ const PublicDisplay: React.FC = () => {
 
   // Function to check if a square is part of the current winning line
   const isWinningSquare = (row: number, col: number) => {
+    if (ladderSpotlight) {
+      return ladderSpotlight.positions.includes(`${row}-${col}`);
+    }
     if (pattern === 'full_card' || pattern === 'blackout') {
       // For full card / blackout, all squares are winning squares
       return true;
@@ -5062,6 +5137,28 @@ const PublicDisplay: React.FC = () => {
       }
     };
   }, [pattern, compositeDemoSequences, compositeDemoCycleMs]);
+
+  useEffect(() => {
+    setLadderPatternDemoIndex(0);
+  }, [ladderDemoKey]);
+
+  useEffect(() => {
+    if (ladderDemoIntervalRef.current) {
+      clearInterval(ladderDemoIntervalRef.current);
+      ladderDemoIntervalRef.current = null;
+    }
+    if (ladderDemoFrames.length < 2) return;
+    const len = ladderDemoFrames.length;
+    ladderDemoIntervalRef.current = setInterval(() => {
+      setLadderPatternDemoIndex((prev) => (prev + 1) % len);
+    }, 1600);
+    return () => {
+      if (ladderDemoIntervalRef.current) {
+        clearInterval(ladderDemoIntervalRef.current);
+        ladderDemoIntervalRef.current = null;
+      }
+    };
+  }, [ladderDemoFrames]);
 
   const renderBingoCard = () => {
     const { bingoCard } = gameState;
