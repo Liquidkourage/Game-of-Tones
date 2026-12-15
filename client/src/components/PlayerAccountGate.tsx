@@ -73,10 +73,7 @@ const PlayerAccountGate: React.FC<Props> = ({
 
   useEffect(() => {
     const n = initialGuestName.trim();
-    if (n) {
-      setGuestName((prev) => prev || n);
-      setMode((m) => (m === 'login' || m === 'signup' ? 'guest' : m));
-    }
+    if (n) setGuestName((prev) => prev || n);
   }, [initialGuestName]);
 
   useEffect(() => {
@@ -295,10 +292,7 @@ const PlayerAccountGate: React.FC<Props> = ({
               type="button"
               className={mode === m ? 'btn-primary' : 'btn-secondary'}
               style={{ flex: 1, textTransform: 'capitalize' }}
-              onClick={() => {
-                setMode(m);
-                setError(null);
-              }}
+              onClick={() => setMode(m)}
             >
               {m === 'guest' ? 'Guest' : m === 'login' ? 'Sign in' : 'Sign up'}
             </button>
@@ -344,6 +338,14 @@ const PlayerAccountGate: React.FC<Props> = ({
                 onChange={setAvatarDraft}
               />
             </div>
+            {error ? (
+              <p
+                style={{ color: light ? '#b91c1c' : '#ff8888', margin: '12px 0 0', fontSize: '0.9rem' }}
+                role="alert"
+              >
+                {error}
+              </p>
+            ) : null}
             <button
               type="button"
               className="btn-primary"

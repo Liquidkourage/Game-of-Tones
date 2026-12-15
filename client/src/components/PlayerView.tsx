@@ -1215,10 +1215,10 @@ const PlayerView: React.FC = () => {
     newSocket.on('join-denied', (data: any) => {
       const reason = data?.reason || '';
       const message =
-        (typeof data?.message === 'string' && data.message.trim()) ||
-        (reason === 'name_taken'
-          ? 'That name is already in this game. Pick a different name.'
-          : 'Could not join this game.');
+        reason === 'name_taken'
+          ? 'That name is already in this game. Sign in with your email if that is you on another device, or pick a different name.'
+          : (typeof data?.message === 'string' && data.message.trim()) ||
+            'Could not join this game.';
       clearPlayerSeat(roomId);
       setJoinGateError(message);
       setJoinReady(false);
