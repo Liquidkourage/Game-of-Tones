@@ -80,6 +80,7 @@ import {
   defaultStageLabel,
   ladderIsActiveClient,
   normalizePatternPrizeLadder,
+  openPrizeStages,
   type PatternPrizeStage,
 } from '../utils/patternPrizeLadder';
 import PrizeLadderStrip from './PrizeLadderStrip';
@@ -1903,8 +1904,7 @@ const PublicDisplay: React.FC = () => {
   }, [patternComposite]);
 
   const ladderDemoFrames = useMemo(() => {
-    if (!ladderIsActiveClient(patternPrizeLadder) || !patternPrizeLadder) return [];
-    return patternPrizeLadder
+    return openPrizeStages(patternPrizeLadder)
       .map((stage) => ({
         id: stage.id,
         label: defaultStageLabel(stage),
@@ -4967,11 +4967,14 @@ const PublicDisplay: React.FC = () => {
   // Legacy "Pattern: …" form for any remaining non-header uses
   const getPatternName = () => `Pattern: ${getPatternShortName()}`;
 
+  const ladderActive = ladderIsActiveClient(patternPrizeLadder);
   const ladderSpotlight =
-    ladderDemoFrames.length >= 2
+    ladderActive && ladderDemoFrames.length > 0
       ? ladderDemoFrames[ladderPatternDemoIndex % ladderDemoFrames.length]
       : null;
-  const patternHeaderLabel = ladderSpotlight ? ladderSpotlight.label : getPatternShortName();
+  const patternHeaderLabel = ladderActive
+    ? ladderSpotlight?.label || ''
+    : getPatternShortName();
   const roundHeaderLabel = (currentRoundName || '').trim();
 
   const patternLabelForWinnerModal = (p: string) => {
@@ -5004,8 +5007,8 @@ const PublicDisplay: React.FC = () => {
 
   // Function to check if a square is part of the current winning line
   const isWinningSquare = (row: number, col: number) => {
-    if (ladderSpotlight) {
-      return ladderSpotlight.positions.includes(`${row}-${col}`);
+    if (ladderActive) {
+      return ladderSpotlight?.positions.includes(`${row}-${col}`) ?? false;
     }
     if (pattern === 'full_card' || pattern === 'blackout') {
       // For full card / blackout, all squares are winning squares
@@ -7318,7 +7321,9 @@ const PublicDisplay: React.FC = () => {
               <div className="bingo-card-header center public-pattern-header">
                 <h2 className="pattern-title-text">
                   {roundHeaderLabel ? (
-                    <span className="public-pattern-title__round">{`${roundHeaderLabel} -`}</span>
+                    <span className="public-pattern-title__round">
+                      {patternHeaderLabel ? `${roundHeaderLabel} -` : roundHeaderLabel}
+                    </span>
                   ) : null}
                   <span className="public-pattern-title__pattern">{patternHeaderLabel}</span>
                 </h2>
