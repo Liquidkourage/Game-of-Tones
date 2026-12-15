@@ -234,3 +234,39 @@ export function prizeLadderStageRows(
     };
   });
 }
+
+type VerificationAwardSource = {
+  matchedStages?: Array<{ label?: string; pattern?: string; winningPositions?: string[] }> | null;
+  winningPatternPositions?: string[] | null;
+  winningPatternType?: string;
+  requiredPattern?: string;
+} | null;
+
+/** Squares that belong to the prize stages this claim actually matched. */
+export function verificationAwardPositions(pending: VerificationAwardSource): string[] {
+  const source = pending || {};
+  const stages = Array.isArray(source.matchedStages) ? source.matchedStages : [];
+  const fromStages: string[] = [];
+  for (const stage of stages) {
+    if (!Array.isArray(stage?.winningPositions)) continue;
+    for (const pos of stage.winningPositions) {
+      const cell = String(pos || '').trim();
+      if (cell && !fromStages.includes(cell)) fromStages.push(cell);
+    }
+  }
+  if (fromStages.length) return fromStages;
+  return Array.isArray(source.winningPatternPositions)
+    ? source.winningPatternPositions.map((pos) => String(pos))
+    : [];
+}
+
+/** Pattern name for the host check. Prefer the awarded stage over the round's first shape. */
+export function verificationAwardLabel(pending: VerificationAwardSource): string {
+  const source = pending || {};
+  const stages = Array.isArray(source.matchedStages) ? source.matchedStages : [];
+  const labels = stages
+    .map((stage) => String(stage?.label || stage?.pattern || '').trim())
+    .filter(Boolean);
+  if (labels.length) return labels.join(' + ');
+  return String(source.winningPatternType || source.requiredPattern || '').trim();
+}

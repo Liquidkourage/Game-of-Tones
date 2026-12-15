@@ -234,6 +234,29 @@ describe('pattern prize ladder — parallel stages', () => {
     assert.equal(result.valid, true);
     assert.equal(result.matchedStages.length, 1);
     assert.equal(result.matchedStages[0].id, 's2');
+    assert.deepEqual(result.winningPositions.sort(), [...corners].sort());
+  });
+
+  it('a T win highlights the T when the round pattern is still the first stage', () => {
+    const card = makeGridCard();
+    const tPositions = ['0-0', '0-1', '0-2', '0-3', '0-4', '1-2', '2-2', '3-2', '4-2'];
+    markPositions(card, tPositions);
+    const called = callIdsForPositions(card, tPositions);
+    const room = ladderRoom(
+      [
+        { id: 'u', pattern: 'u', prize: 'U prize' },
+        { id: 't', pattern: 't', prize: 'Extra request next week' },
+      ],
+      called,
+      { pattern: 'u' },
+    );
+    const result = validateBingoForPattern(card, room);
+    assert.equal(result.valid, true);
+    assert.equal(result.type, 't');
+    assert.deepEqual(result.matchedStages.map((m) => m.id), ['t']);
+    assert.deepEqual([...result.winningPositions].sort(), [...tPositions].sort());
+    assert.equal(result.winningPositions.includes('2-0'), false);
+    assert.equal(result.winningPositions.includes('4-1'), false);
   });
 
   it('2-line card claims both 1-line and 2-line stages', () => {

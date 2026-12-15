@@ -731,9 +731,14 @@ function matchOpenPrizeLadderStages(card, room, opts = {}) {
     };
   }
   const labels = matchedStages.map((m) => m.label).join(' + ');
+  const type =
+    matchedStages.length === 1
+      ? matchedStages[0].pattern
+      : matchedStages.map((m) => m.pattern).filter(Boolean).join('+');
   return {
     valid: true,
     reason: `Prize stage(s) complete: ${labels}`,
+    type: type || undefined,
     matchedStages,
     winningPositions: Array.from(posUnion),
     ladderAward: true,
@@ -856,7 +861,11 @@ function validateBingoForPatternCore(card, room) {
     }
     logger.debug(`🎯 Cover-all validation passed (${pattern}): all 25 squares marked with played songs`);
     const okReason = pattern === 'blackout' ? 'Blackout complete!' : 'Full card complete!';
-    return { valid: true, reason: okReason };
+    const coverPositions = [];
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 5; col++) coverPositions.push(`${row}-${col}`);
+    }
+    return { valid: true, reason: okReason, type: pattern === 'blackout' ? 'full_card' : pattern, winningPositions: coverPositions };
   }
   
   if (pattern === 'four_corners') {
@@ -871,7 +880,7 @@ function validateBingoForPatternCore(card, room) {
         reason: `Four corners incomplete. Need ${invalid.length} more corners marked with played songs.`
       };
     }
-    return { valid: true, reason: 'Four corners complete!' };
+    return { valid: true, reason: 'Four corners complete!', type: 'four_corners', winningPositions: required };
   }
   
   if (pattern === 'x') {
@@ -888,7 +897,13 @@ function validateBingoForPatternCore(card, room) {
         reason: `X pattern incomplete. Need ${invalid.length} more diagonal squares marked with played songs.`
       };
     }
-    return { valid: true, reason: 'X pattern complete!' };
+    const xPositions = [];
+    for (let i = 0; i < 5; i++) {
+      xPositions.push(`${i}-${i}`);
+      const other = `${i}-${4 - i}`;
+      if (!xPositions.includes(other)) xPositions.push(other);
+    }
+    return { valid: true, reason: 'X pattern complete!', type: 'x', winningPositions: xPositions };
   }
   
   if (pattern === 't') {
@@ -904,7 +919,7 @@ function validateBingoForPatternCore(card, room) {
         reason: `T pattern incomplete. Need ${invalid.length} more squares marked with played songs.`
       };
     }
-    return { valid: true, reason: 'T pattern complete!' };
+    return { valid: true, reason: 'T pattern complete!', type: 't', winningPositions: tPositions };
   }
   
   if (pattern === 'l') {
@@ -920,7 +935,7 @@ function validateBingoForPatternCore(card, room) {
         reason: `L pattern incomplete. Need ${invalid.length} more squares marked with played songs.`
       };
     }
-    return { valid: true, reason: 'L pattern complete!' };
+    return { valid: true, reason: 'L pattern complete!', type: 'l', winningPositions: lPositions };
   }
   
   if (pattern === 'u') {
@@ -936,7 +951,7 @@ function validateBingoForPatternCore(card, room) {
         reason: `U pattern incomplete. Need ${invalid.length} more squares marked with played songs.`
       };
     }
-    return { valid: true, reason: 'U pattern complete!' };
+    return { valid: true, reason: 'U pattern complete!', type: 'u', winningPositions: uPositions };
   }
   
   if (pattern === 'plus') {
@@ -952,7 +967,7 @@ function validateBingoForPatternCore(card, room) {
         reason: `Plus pattern incomplete. Need ${invalid.length} more squares marked with played songs.`
       };
     }
-    return { valid: true, reason: 'Plus pattern complete!' };
+    return { valid: true, reason: 'Plus pattern complete!', type: 'plus', winningPositions: plusPositions };
   }
   
   if (pattern === 'line') {

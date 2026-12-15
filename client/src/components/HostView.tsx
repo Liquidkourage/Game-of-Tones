@@ -125,6 +125,8 @@ import {
   ladderIsActiveClient,
   normalizePatternPrizeLadder,
   openStagesSummary,
+  verificationAwardLabel,
+  verificationAwardPositions,
   type PatternPrizeStage,
 } from '../utils/patternPrizeLadder';
 import {
@@ -17822,7 +17824,7 @@ const HostView: React.FC = () => {
                 </p>
               ) : null}
               <p style={{ color: '#ccc', fontSize: '0.9rem' }}>
-                Pattern: <strong>{pendingVerification.winningPatternType || pendingVerification.requiredPattern}</strong>
+                Pattern: <strong>{verificationAwardLabel(pendingVerification)}</strong>
                 {Number(pendingVerification.cardCount) > 1 ? (
                   <>
                     {' · '}
@@ -17942,7 +17944,7 @@ const HostView: React.FC = () => {
                     );
                   })}
                   {bingoSquaresInGridOrder(pendingVerification.playerCard.squares).map((square: any) => {
-                    const isInWinningPattern = pendingVerification.winningPatternPositions?.includes(square.position);
+                    const isInWinningPattern = verificationAwardPositions(pendingVerification).includes(square.position);
                     const wasPlayed =
                       isBingoFreeSpaceSquare(square) ||
                       (pendingVerification.playedSongs?.some((song: any) => song.id === square.songId) ?? false);
@@ -18041,7 +18043,7 @@ const HostView: React.FC = () => {
             {/* Winning Pattern Squares List */}
             <div style={{ marginBottom: '20px' }}>
               <h3 style={{ color: '#00ff88', marginBottom: '12px', fontSize: '1rem' }}>
-                Winning Pattern Squares ({pendingVerification.winningPatternPositions?.length || 0} squares):
+                Winning Pattern Squares ({verificationAwardPositions(pendingVerification).length} squares):
               </h3>
               <div style={{ 
                 maxHeight: '300px', 
@@ -18051,7 +18053,7 @@ const HostView: React.FC = () => {
                 borderRadius: '8px',
                 border: '1px solid rgba(255,255,255,0.1)'
               }}>
-                {pendingVerification.winningPatternPositions?.map((position: string, index: number) => {
+                {verificationAwardPositions(pendingVerification).map((position: string, index: number) => {
                   const square = pendingVerification.playerCard?.squares?.find((s: any) => s.position === position);
                   if (!square) return null;
                   
@@ -18376,7 +18378,13 @@ const HostView: React.FC = () => {
                       <PlayerAvatar avatar={winner.avatar} name={winner.playerName} size="sm" />
                       <span>
                         Round {winner.roundNumber}: {winner.playerName}
-                        {winner.prize ? ` — ${winner.prize}` : ''}
+                        {(() => {
+                          const shape =
+                            typeof winner.stageLabel === 'string' ? winner.stageLabel.trim() : '';
+                          const prize = typeof winner.prize === 'string' ? winner.prize.trim() : '';
+                          const detail = [shape, prize].filter(Boolean).join(' — ');
+                          return detail ? ` — ${detail}` : '';
+                        })()}
                       </span>
                     </div>
                   ))}

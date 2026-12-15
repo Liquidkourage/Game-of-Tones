@@ -15743,13 +15743,18 @@ function getWinningPatternPositions(card, room, validationResult) {
   
   const isMarkedSquareValid = (square) => isMarkedSquareValidPlayed(square, playedSongIds);
 
-  // Prize ladder / multi-stage: prefer union positions from matched open stages.
-  if (
-    validationResult?.ladderAward &&
-    Array.isArray(validationResult?.winningPositions) &&
-    validationResult.winningPositions.length > 0
-  ) {
-    return validationResult.winningPositions;
+  // Prize ladder: highlight the stages that actually matched.
+  // Do not fall through to room.pattern — that stays on the first stage (often U)
+  // and paints unmarked squares that are not part of the prize being awarded.
+  if (validationResult?.ladderAward) {
+    const fromResult = Array.isArray(validationResult.winningPositions)
+      ? validationResult.winningPositions.map((p) => String(p))
+      : [];
+    const fromStages = [];
+    for (const stage of validationResult.matchedStages || []) {
+      for (const p of stage?.winningPositions || []) fromStages.push(String(p));
+    }
+    return [...new Set(fromResult.length ? fromResult : fromStages)];
   }
   
   if (pattern === 'composite' && Array.isArray(validationResult?.winningPositions) && validationResult.winningPositions.length > 0) {
