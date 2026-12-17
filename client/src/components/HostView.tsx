@@ -2117,6 +2117,8 @@ const HostView: React.FC = () => {
   const [listSongs, setListSongs] = useState(75);
   const [listSongsOff, setListSongsOff] = useState(true);
   const [preferCleanRecordings, setPreferCleanRecordings] = useState(false);
+  /** Printed cards include the company logo behind the grid unless the host turns this off. */
+  const [printCardLogo, setPrintCardLogo] = useState(true);
   const [cleanEditBusy, setCleanEditBusy] = useState(false);
   const [cleanEditReview, setCleanEditReview] = useState<CleanEditProposal[] | null>(null);
   const [cleanEditRoundLabel, setCleanEditRoundLabel] = useState('');
@@ -6998,7 +7000,7 @@ const HostView: React.FC = () => {
         const { cards, freeSpace, logoUrl } = await fetchPrintableCardsFromServer(1, { previewOnly: true });
         const blob = await buildPrintableBingoPdfBlob(cards, {
           freeSpace,
-          logoUrl,
+          logoUrl: printCardLogo ? logoUrl : undefined,
           previewWatermark: true,
           subtitle: 'Preview — watermarked sample',
           columnLetters: normalizeBingoColumnLetters(bingoColumnLetters) ?? undefined,
@@ -7026,6 +7028,7 @@ const HostView: React.FC = () => {
     fetchPrintableCardsFromServer,
     bingoColumnLetters,
     printableCardsPerPage,
+    printCardLogo,
   ]);
 
   const requestPrintablePdfDownload = useCallback(
@@ -7080,7 +7083,7 @@ const HostView: React.FC = () => {
             roomLabel: opts.roomLabel ?? `Room ${roomId}`,
             columnLabels: opts.columnLabels,
             singlePlaylistTitle: opts.singlePlaylistTitle,
-            logoUrl,
+            logoUrl: printCardLogo ? logoUrl : undefined,
             columnLetters: normalizeBingoColumnLetters(bingoColumnLetters) ?? undefined,
             cardsPerPage: normalizeCardsPerPage(printableCardsPerPage),
           });
@@ -7107,6 +7110,7 @@ const HostView: React.FC = () => {
       mixFinalized,
       printableCardCount,
       printableCardsPerPage,
+      printCardLogo,
       finalizeMix,
       fetchPrintableCardsFromServer,
       bingoColumnLetters,
@@ -7218,7 +7222,7 @@ const HostView: React.FC = () => {
               patternLabel: roundPatternLabelForPrint(meta),
               roomLabel: meta.roomLabel,
               ...playlistStemPrintLabelsForRound(round),
-              logoUrl,
+              logoUrl: printCardLogo ? logoUrl : undefined,
               columnLetters: normalizeBingoColumnLetters(bingoColumnLetters) ?? undefined,
               cardsPerPage: normalizeCardsPerPage(printableCardsPerPage),
             },
@@ -7280,6 +7284,7 @@ const HostView: React.FC = () => {
     printableCardCount,
     printableCardsPerPage,
     printableCardPacking,
+    printCardLogo,
     fetchPrintableCardsFromServer,
     roundPrintMetaFor,
     bingoColumnLetters,
@@ -13400,6 +13405,7 @@ const HostView: React.FC = () => {
       if (p.listSongs != null) setListSongs(p.listSongs);
       if (typeof p.listSongsOff === 'boolean') setListSongsOff(p.listSongsOff);
       if (typeof p.preferCleanRecordings === 'boolean') setPreferCleanRecordings(p.preferCleanRecordings);
+      if (typeof p.printCardLogo === 'boolean') setPrintCardLogo(p.printCardLogo);
       if (p.gameLayout != null) setGameLayout(p.gameLayout);
     };
     apply(loadHostPreferences(hostId));
@@ -13451,6 +13457,7 @@ const HostView: React.FC = () => {
       listSongs,
       listSongsOff,
       preferCleanRecordings,
+      printCardLogo,
       gameLayout,
     };
     saveHostPreferences(hostAccount.id, prefs);
@@ -13505,6 +13512,7 @@ const HostView: React.FC = () => {
     listSongs,
     listSongsOff,
     preferCleanRecordings,
+    printCardLogo,
     gameLayout,
   ]);
 
@@ -14458,6 +14466,8 @@ const HostView: React.FC = () => {
         onPrintableCardsPerPageChange={setPrintableCardsPerPage}
         printableCardPacking={printableCardPacking}
         onPrintableCardPackingChange={setPrintableCardPacking}
+        printCardLogo={printCardLogo}
+        onPrintCardLogoChange={setPrintCardLogo}
         snippetLength={snippetLength}
         onSnippetLengthChange={handleSnippetLengthChange}
         randomStarts={randomStarts}
@@ -14510,6 +14520,7 @@ const HostView: React.FC = () => {
       printableCardCount,
       printableCardsPerPage,
       printableCardPacking,
+      printCardLogo,
       snippetLength,
       handleSnippetLengthChange,
       randomStarts,

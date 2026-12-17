@@ -68,6 +68,11 @@ export type HostPreferencesV1 = {
    * Default false. Nothing swaps until the host accepts the list.
    */
   preferCleanRecordings: boolean;
+  /**
+   * When true, printed bingo cards include the company logo behind the grid.
+   * Default true. Turn off to save ink.
+   */
+  printCardLogo: boolean;
 };
 
 export function normalizeGameLayout(raw: unknown, fallback: GameLayout = 'classic'): GameLayout {
@@ -126,6 +131,7 @@ export function defaultHostPreferences(): HostPreferencesV1 {
     gameLayout: 'classic',
     autoCreatePlayedSpotifyPlaylist: false,
     preferCleanRecordings: false,
+    printCardLogo: true,
   };
 }
 
@@ -191,6 +197,7 @@ export function sanitizeHostPreferences(raw: unknown): Partial<HostPreferencesV1
           : undefined,
       preferCleanRecordings:
         typeof parsed.preferCleanRecordings === 'boolean' ? parsed.preferCleanRecordings : undefined,
+      printCardLogo: typeof parsed.printCardLogo === 'boolean' ? parsed.printCardLogo : undefined,
     };
 }
 

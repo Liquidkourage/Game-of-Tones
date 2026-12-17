@@ -138,6 +138,9 @@ interface RoundPlannerProps<TRound extends RoundPlannerRound = RoundPlannerRound
   /** Offline pack: by-round or one sheet per player across all rounds. */
   printableCardPacking: 'by-round' | 'by-player';
   onPrintableCardPackingChange: (mode: 'by-round' | 'by-player') => void;
+  /** Company logo behind the printed grid. Off saves ink. */
+  printCardLogo: boolean;
+  onPrintCardLogoChange: (on: boolean) => void;
   snippetLength: number;
   onSnippetLengthChange: (seconds: number) => void;
   randomStarts: 'none' | 'early' | 'random';
@@ -218,6 +221,8 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
   onPrintableCardsPerPageChange,
   printableCardPacking,
   onPrintableCardPackingChange,
+  printCardLogo,
+  onPrintCardLogoChange,
   snippetLength,
   onSnippetLengthChange,
   randomStarts,
@@ -704,6 +709,16 @@ function RoundPlanner<TRound extends RoundPlannerRound>({
             <option value="by-round">By round</option>
             <option value="by-player">By player (all rounds)</option>
           </select>
+        </label>
+        <label className="round-planner__cards-pdf round-planner__cards-pdf--check">
+          <input
+            type="checkbox"
+            checked={printCardLogo}
+            disabled={printablePdfLoading}
+            onChange={(e) => onPrintCardLogoChange(e.target.checked)}
+            title="Leave this off to skip the logo behind the grid and save ink"
+          />
+          Company logo
         </label>
         {printableCardPacking === 'by-round' ? (
           <label className="round-planner__cards-pdf">

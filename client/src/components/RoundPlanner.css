@@ -1280,6 +1280,21 @@ button.round-planner-chip__name--peek:focus-visible {
   cursor: pointer;
 }
 
+.round-planner__cards-pdf--check {
+  min-height: 44px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.round-planner__cards-pdf--check input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  padding: 0;
+  accent-color: #00ff88;
+  cursor: pointer;
+}
+
 .round-planner__cards-pdf-warn {
   font-size: 0.68rem;
   color: #fbbf24;
