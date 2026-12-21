@@ -14,22 +14,11 @@ function clampAllowance(raw, fallback, min, max) {
 }
 
 function cardAllowanceForPlayer(room, player, cardCeiling) {
-  const ceiling = clampAllowance(cardCeiling, 1, 1, 3);
-  if (!manualPlayerExtrasEnabled(room)) return ceiling;
-  const granted = clampAllowance(player?.extraCardAllowance, FREE_CARD_ALLOWANCE, FREE_CARD_ALLOWANCE, 3);
-  return Math.min(ceiling, Math.max(FREE_CARD_ALLOWANCE, granted));
+  return clampAllowance(cardCeiling, 1, 1, 3);
 }
 
 function requestAllowanceForPlayer(room, player, requestCeiling) {
-  const ceiling = clampAllowance(requestCeiling, 5, 1, 20);
-  if (!manualPlayerExtrasEnabled(room)) return ceiling;
-  const granted = clampAllowance(
-    player?.extraRequestAllowance,
-    FREE_REQUEST_ALLOWANCE,
-    FREE_REQUEST_ALLOWANCE,
-    20,
-  );
-  return Math.min(ceiling, Math.max(FREE_REQUEST_ALLOWANCE, granted));
+  return clampAllowance(requestCeiling, 5, 1, 20);
 }
 
 function copyManualExtras(target, source) {

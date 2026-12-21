@@ -12,10 +12,14 @@ describe('manualPlayerExtras', () => {
     assert.equal(extras.requestAllowanceForPlayer(room, player, 5), 5);
   });
 
-  it('starts each player at one card and one request when the switch is on', () => {
+  it('keeps the host card and request numbers in force when the switch is on', () => {
     const room = { manualPlayerExtras: true };
-    assert.equal(extras.cardAllowanceForPlayer(room, {}, 3), 1);
-    assert.equal(extras.requestAllowanceForPlayer(room, {}, 5), 1);
+    assert.equal(extras.cardAllowanceForPlayer(room, {}, 3), 3);
+    assert.equal(extras.requestAllowanceForPlayer(room, {}, 5), 5);
+    const player = {};
+    extras.grantNightPass(player, 3, 5);
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 3), 3);
+    assert.equal(extras.requestAllowanceForPlayer(room, player, 6), 6);
   });
 
   it('grants stay under the host ceiling', () => {
@@ -24,9 +28,11 @@ describe('manualPlayerExtras', () => {
     extras.grantExtraCard(player, 2);
     extras.grantExtraCard(player, 2);
     extras.grantExtraCard(player, 2);
-    assert.equal(extras.cardAllowanceForPlayer(room, player, 2), 2);
+    assert.equal(player.extraCardAllowance, 2);
     extras.grantNightPass(player, 2, 4);
     assert.equal(player.nightPass, true);
+    assert.equal(player.extraCardAllowance, 2);
+    assert.equal(player.extraRequestAllowance, 4);
     assert.equal(extras.cardAllowanceForPlayer(room, player, 2), 2);
     assert.equal(extras.requestAllowanceForPlayer(room, player, 4), 4);
   });

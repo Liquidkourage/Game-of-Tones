@@ -343,7 +343,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
             </button>
             <span className="host-settings-cockpit__hint">
               {manualPlayerExtras
-                ? 'Players start with 1 card and 1 request. Grant more from Player Cards.'
+                ? 'On: every player still gets the card and request limits above. Grants cannot go past those limits.'
                 : 'Off: every player gets the card and request limits above.'}
             </span>
           </div>

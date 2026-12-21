@@ -9209,9 +9209,7 @@ io.on('connection', (socket) => {
       room.manualPlayerExtras = next;
       io.to(roomId).emit('manual-player-extras-updated', { enabled: next });
       emitPlayerRequestAllowances(roomId, room);
-      if (!next) {
-        await syncPlayerBingoCardCountsToRoomMax(roomId, room);
-      }
+      await syncPlayerBingoCardCountsToRoomMax(roomId, room);
       sendPlayerCardUpdates(roomId, true);
       scheduleLiveRoomSnapshot(roomId);
       routineServerLog(`🎟️ Manual player extras for room ${roomId}: ${next ? 'on' : 'off'}`);
