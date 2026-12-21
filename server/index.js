@@ -1287,7 +1287,7 @@ async function noteConfirmedRoomTip(roomId, room, payload) {
   if (!room || !payload) return;
   rememberRoomTip(room, payload);
   emitToHostOnly(String(roomId), room, 'host-tip-received', payload);
-  emitPlayerTipThanks(room, payload);
+  if (roomFeatureFlags.isActive(room, 'tip-night')) emitPlayerTipThanks(room, payload);
   if (tipsStore.tipCountsTowardGoal(payload)) {
     await refreshRoomTipRaised(room);
     emitRoomTipJar(roomId, room);
@@ -3905,6 +3905,7 @@ function applyFeatureFlagsForRoundStart(roomId, room) {
   roomFeatureFlags.noteRoundStarting(room);
   sweepInactiveVirtualPlayers(roomId, room);
   emitFeatureFlagsToHosts(roomId, room);
+  emitRoomTipJar(roomId, room);
 }
 
 /** Spotify track ids are 22-char base62; YouTube video ids are often 11 chars. */
@@ -9029,6 +9030,7 @@ io.on('connection', (socket) => {
       }
       if (!roomFeatureFlags.roundIsLive(room)) sweepInactiveVirtualPlayers(roomId, room);
       emitFeatureFlagsToHosts(roomId, room);
+      emitRoomTipJar(roomId, room);
       scheduleLiveRoomSnapshot(roomId);
     } catch (error) {
       console.error('host-set-feature-flag:', error?.message || error);
@@ -9043,6 +9045,7 @@ io.on('connection', (socket) => {
       roomFeatureFlags.setSafeMode(room, on === true);
       if (!roomFeatureFlags.roundIsLive(room)) sweepInactiveVirtualPlayers(roomId, room);
       emitFeatureFlagsToHosts(roomId, room);
+      emitRoomTipJar(roomId, room);
       scheduleLiveRoomSnapshot(roomId);
     } catch (error) {
       console.error('host-set-feature-safe-mode:', error?.message || error);
@@ -9569,6 +9572,13 @@ io.on('connection', (socket) => {
       }
       if (!manualPlayerExtras.manualPlayerExtrasEnabled(room)) {
         reply({ ok: false, reason: 'extras_off' });
+        return;
+      }
+      if (
+        (action === 'card' || action === 'requests' || action === 'pass') &&
+        !roomFeatureFlags.isActive(room, 'tip-night')
+      ) {
+        reply({ ok: false, reason: 'tip_night_off' });
         return;
       }
       const player = room.players.get(playerId);
@@ -19096,10 +19106,11 @@ function venueBrandingForRoom(room) {
 function tipJarForRoom(room) {
   const jar = room && room.tipJar ? room.tipJar : null;
   if (!jar) return null;
+  const tipNight = roomFeatureFlags.isActive(room, 'tip-night');
   return {
     ...jar,
-    nightGoalCents: Number(jar.nightGoalCents) || 0,
-    nightRaisedCents: Math.max(0, Number(room.tipRaisedCents) || 0),
+    nightGoalCents: tipNight ? Number(jar.nightGoalCents) || 0 : 0,
+    nightRaisedCents: tipNight ? Math.max(0, Number(room.tipRaisedCents) || 0) : 0,
   };
 }
 

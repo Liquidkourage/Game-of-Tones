@@ -1,6 +1,6 @@
 'use strict';
 
-const { FEATURE_FLAGS, resolveFeatureFlags, flagById } = require('./featureFlags');
+const { FEATURE_FLAGS, resolveFeatureFlags, flagById, flagDefault } = require('./featureFlags');
 
 const LIVE_ROUND = new Set(['playing', 'paused', 'paused_for_verification']);
 
@@ -27,11 +27,13 @@ function normalize(room) {
     }
   }
   const requestedSafeMode = raw.requestedSafeMode === true;
+  const activeSafeMode = typeof raw.activeSafeMode === 'boolean' ? raw.activeSafeMode : requestedSafeMode;
   const active = {};
   const storedActive = raw.active && typeof raw.active === 'object' ? raw.active : null;
   if (storedActive) {
     for (const def of FEATURE_FLAGS) {
-      active[def.id] = storedActive[def.id] === true;
+      if (typeof storedActive[def.id] === 'boolean') active[def.id] = storedActive[def.id] === true;
+      else active[def.id] = !activeSafeMode && flagDefault(def);
     }
   } else {
     Object.assign(active, resolveFeatureFlags(FEATURE_FLAGS, requested, requestedSafeMode));
@@ -40,7 +42,7 @@ function normalize(room) {
     requested,
     requestedSafeMode,
     active,
-    activeSafeMode: typeof raw.activeSafeMode === 'boolean' ? raw.activeSafeMode : requestedSafeMode,
+    activeSafeMode,
   };
   return room.featureFlags;
 }

@@ -63,6 +63,7 @@ type HostSettingsPanelProps = {
   tipEntries: HostTipActivityEntry[];
   tipNight?: HostTipNightProgress;
   extrasEnabled?: boolean;
+  tipNightActive?: boolean;
   resolveTipGrantTarget?: (entry: HostTipActivityEntry) => HostTipGrantTarget | null;
   onGrantTipExtra?: (playerId: string, action: 'card' | 'requests' | 'pass') => void;
   onMarkTipReceived?: (tipId: string) => void;
@@ -127,6 +128,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   tipEntries,
   tipNight,
   extrasEnabled = false,
+  tipNightActive = true,
   resolveTipGrantTarget,
   onGrantTipExtra,
   onMarkTipReceived,
@@ -270,9 +272,11 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
               {manualPlayerExtras ? 'Manual extras on' : 'Manual extras off'}
             </button>
             <span className="host-settings-cockpit__hint">
-              {manualPlayerExtras
-                ? 'On: every player still gets the card and request limits above. A tip thank-you can add one card, up to 3, or 5 requests, up to 20.'
-                : 'Off: every player gets the card and request limits above.'}
+              {!tipNightActive
+                ? 'Tip thank-you is off in Labs, so a tip cannot add a card or requests.'
+                : manualPlayerExtras
+                  ? 'On: every player still gets the card and request limits above. A tip thank-you can add one card, up to 3, or 5 requests, up to 20.'
+                  : 'Off: every player gets the card and request limits above.'}
             </span>
           </div>
         </div>
@@ -511,8 +515,13 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
             that app — Tempo cannot see whether they finished paying. Tap Got it when the money
             arrives so it counts toward the night goal.
           </p>
-          {tipNight ? <HostTipNightGoalBar {...tipNight} /> : null}
-          {!extrasEnabled ? (
+          {tipNight && tipNightActive ? <HostTipNightGoalBar {...tipNight} /> : null}
+          {!tipNightActive ? (
+            <p className="host-host-prefs__hint">
+              Tip thank-you is off in Labs. Players do not see a night goal, and a tip does not add a
+              card or requests. Safe mode turns this off with the other experiments.
+            </p>
+          ) : !extrasEnabled ? (
             <p className="host-host-prefs__hint">
               Turn on manual extras in Game defaults to thank a tipper with an extra card or extra
               requests. Everyone else keeps the limits above. A thank-you can add one card, up to 3,
@@ -521,7 +530,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
           ) : null}
           <HostTipActivityList
             entries={tipEntries}
-            extrasEnabled={extrasEnabled}
+            extrasEnabled={extrasEnabled && tipNightActive}
             resolveGrantTarget={resolveTipGrantTarget}
             onGrantExtra={onGrantTipExtra}
             onMarkReceived={onMarkTipReceived}

@@ -9,6 +9,13 @@
 
 const FEATURE_FLAGS = Object.freeze([
   Object.freeze({
+    id: 'tip-night',
+    description:
+      'Thank a player for a tip, show the night goal, and let that thank-you add one card or five requests.',
+    status: 'default-on',
+    since: '2026-12-21',
+  }),
+  Object.freeze({
     id: 'virtual-players',
     description:
       'Practice players with no phones. They get cards, mark songs this room has called, and call bingo once.',

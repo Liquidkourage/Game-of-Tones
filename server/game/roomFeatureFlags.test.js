@@ -8,26 +8,55 @@ function room(gameState) {
   return { gameState };
 }
 
+function flagRow(show, id) {
+  return flags.view(show).flags.find((row) => row.id === id);
+}
+
 describe('roomFeatureFlags', () => {
+  it('keeps today\'s tip behavior on until Safe mode', () => {
+    const show = room('waiting');
+    assert.equal(flags.isActive(show, 'tip-night'), true);
+    flags.setSafeMode(show, true);
+    assert.equal(flags.isActive(show, 'tip-night'), false);
+    show.gameState = 'playing';
+    flags.setSafeMode(show, false);
+    assert.equal(flags.isActive(show, 'tip-night'), false);
+    flags.noteRoundStarting(show);
+    assert.equal(flags.isActive(show, 'tip-night'), true);
+  });
+
+  it('a room saved before the tip switch still has that behavior on', () => {
+    const show = {
+      gameState: 'waiting',
+      featureFlags: {
+        requested: {},
+        requestedSafeMode: false,
+        active: { 'virtual-players': false },
+        activeSafeMode: false,
+      },
+    };
+    assert.equal(flags.isActive(show, 'tip-night'), true);
+  });
+
   it('keeps a new experiment off until the host turns it on', () => {
     const show = room('waiting');
     assert.equal(flags.isActive(show, 'virtual-players'), false);
-    assert.equal(flags.view(show).flags[0].requested, false);
+    assert.equal(flagRow(show, 'virtual-players').requested, false);
   });
 
   it('turns an experiment on immediately when no round is live', () => {
     const show = room('waiting');
     assert.equal(flags.setFlag(show, 'virtual-players', true), true);
     assert.equal(flags.isActive(show, 'virtual-players'), true);
-    assert.equal(flags.view(show).flags[0].requested, true);
-    assert.equal(flags.view(show).flags[0].active, true);
+    assert.equal(flagRow(show, 'virtual-players').requested, true);
+    assert.equal(flagRow(show, 'virtual-players').active, true);
   });
 
   it('waits until the next round when a round is already live', () => {
     const show = room('playing');
     flags.noteRoundStarting(show);
     assert.equal(flags.setFlag(show, 'virtual-players', true), true);
-    const row = flags.view(show).flags[0];
+    const row = flagRow(show, 'virtual-players');
     assert.equal(row.requested, true);
     assert.equal(row.active, false);
     assert.equal(flags.isActive(show, 'virtual-players'), false);

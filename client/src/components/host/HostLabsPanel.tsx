@@ -14,6 +14,7 @@ export type HostFeatureFlagView = {
 };
 
 const FLAG_TITLES: Record<string, string> = {
+  'tip-night': 'Tip thank-you',
   'virtual-players': 'Practice players',
 };
 

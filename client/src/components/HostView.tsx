@@ -2004,6 +2004,8 @@ const HostView: React.FC = () => {
   /** Test mode: advance the call board without Spotify Connect player API calls. */
   const [simulateSpotifyPlayback, setSimulateSpotifyPlayback] = useState(false);
   const [featureFlags, setFeatureFlags] = useState<HostFeatureFlagView | null>(null);
+  const featureFlagsRef = useRef<HostFeatureFlagView | null>(null);
+  featureFlagsRef.current = featureFlags;
   /** Opt-in: auto-push "Played — …" Spotify playlists at round end (default off). */
   const [autoCreatePlayedSpotifyPlaylist, setAutoCreatePlayedSpotifyPlaylist] = useState(false);
   const autoCreatePlayedSpotifyPlaylistRef = useRef(false);
@@ -4922,7 +4924,9 @@ const HostView: React.FC = () => {
           ? data.message.trim()
           : 'Someone tipped you');
       if (tip) setHostTips((prev) => mergeHostTipActivity(prev, tip));
-      if (tip && tipCountsTowardNightGoal(tip) && roomId) {
+      const tipNightOn =
+        featureFlagsRef.current?.flags.some((flag) => flag.id === 'tip-night' && flag.active) === true;
+      if (tip && tipCountsTowardNightGoal(tip) && roomId && tipNightOn) {
         void hostFetch(`${API_BASE || ''}/api/org/tips?roomId=${encodeURIComponent(roomId)}`)
           .then(async (res) => {
             if (!res.ok) return;
@@ -17347,6 +17351,9 @@ const HostView: React.FC = () => {
                 tipEntries={hostTips}
                 tipNight={tipNight}
                 extrasEnabled={manualPlayerExtras}
+                tipNightActive={
+                  featureFlags?.flags.some((flag) => flag.id === 'tip-night' && flag.active) !== false
+                }
                 resolveTipGrantTarget={resolveTipGrantTarget}
                 onGrantTipExtra={grantPlayerExtra}
                 onMarkTipReceived={markTipReceived}
