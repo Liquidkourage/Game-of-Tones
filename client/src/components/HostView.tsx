@@ -2002,6 +2002,7 @@ const HostView: React.FC = () => {
   const [venueSpotifyJamMode, setVenueSpotifyJamMode] = useState(false);
   /** Test mode: advance the call board without Spotify Connect player API calls. */
   const [simulateSpotifyPlayback, setSimulateSpotifyPlayback] = useState(false);
+  const [roomIsSandbox, setRoomIsSandbox] = useState(false);
   /** Opt-in: auto-push "Played — …" Spotify playlists at round end (default off). */
   const [autoCreatePlayedSpotifyPlaylist, setAutoCreatePlayedSpotifyPlaylist] = useState(false);
   const autoCreatePlayedSpotifyPlaylistRef = useRef(false);
@@ -5859,6 +5860,9 @@ const HostView: React.FC = () => {
       if (typeof payload?.simulateSpotifyPlayback === 'boolean') {
         setSimulateSpotifyPlayback(payload.simulateSpotifyPlayback);
       }
+      if (typeof payload?.sandbox === 'boolean') {
+        setRoomIsSandbox(payload.sandbox);
+      }
       if (payload?.pattern) {
         const incomingPat = payload.pattern === 'blackout' ? 'full_card' : payload.pattern;
         setPattern(incomingPat);
@@ -6486,6 +6490,9 @@ const HostView: React.FC = () => {
       console.log('Successfully joined room:', data);
       if (typeof data?.hybridInPersonPlusOnline === 'boolean') {
         setHybridInPersonPlusOnline(data.hybridInPersonPlusOnline);
+      }
+      if (typeof data?.sandbox === 'boolean') {
+        setRoomIsSandbox(data.sandbox);
       }
       addLog(`Joined room ${roomId} successfully`, 'info');
       if (roomId) {
@@ -16839,6 +16846,11 @@ const HostView: React.FC = () => {
                 <span className="host-header__role">Host</span>
               </span>
             </h1>
+            {roomIsSandbox ? (
+              <p className="host-sandbox-banner" role="status">
+                Sandbox. Experiments in this room stay here. Your show room is unchanged.
+              </p>
+            ) : null}
             <p className="host-header__room-pill">
               {gameState === 'playing' ? (
                 <span className="host-header__live-dot" aria-hidden />
@@ -16851,6 +16863,12 @@ const HostView: React.FC = () => {
                     ? ' · Ended'
                     : ' · Setup'}
               </span>
+              {roomIsSandbox ? (
+                <span className="host-header__sandbox" title="Experiments in this room stay here">
+                  {' '}
+                  · Sandbox
+                </span>
+              ) : null}
               {simulateSpotifyPlayback ? (
                 <span
                   className="host-header__state"
@@ -17270,6 +17288,7 @@ const HostView: React.FC = () => {
                   onCopyJoinLink={handleCopyJoinLink}
                   onAddVirtualPlayers={handleAddVirtualPlayers}
                   onRemoveVirtualPlayers={handleRemoveVirtualPlayers}
+                  sandbox={roomIsSandbox}
                 />
               </div>
             ) : null}

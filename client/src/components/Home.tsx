@@ -321,13 +321,14 @@ const Home: React.FC = () => {
     }
   };
 
-  const startHosting = async (opts?: { forceNewRoom?: boolean; tab?: HostGlassNavId }) => {
+  const startHosting = async (opts?: { forceNewRoom?: boolean; tab?: HostGlassNavId; sandbox?: boolean }) => {
     if (!hostSession) {
       alert('Sign in with Google first.');
       return;
     }
     const displayName = hostDisplayNameFromSession(hostSession);
     const forceNewRoom = opts?.forceNewRoom === true;
+    const sandbox = opts?.sandbox === true;
     const hostTab = opts?.tab;
     setIsCreatingHostRoom(true);
     try {
@@ -336,7 +337,7 @@ const Home: React.FC = () => {
         r = await hostFetch(`${API_BASE || ''}/api/host/rooms`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ forceNewRoom }),
+          body: JSON.stringify({ forceNewRoom: forceNewRoom || sandbox, sandbox }),
         });
       } catch (e) {
         alert(`Could not reach the server to create a room. Check your connection. (${String(e)})`);
@@ -393,9 +394,13 @@ const Home: React.FC = () => {
         alert(msg || `Could not create room (HTTP ${r.status}). Try again.`);
         return;
       }
-      const data = (await r.json()) as { roomId: string; mode?: string };
+      const data = (await r.json()) as { roomId: string; mode?: string; sandbox?: boolean };
       const { roomId: created, mode } = data;
-      if (mode === 'reuse' && !forceNewRoom) {
+      if (sandbox && data.sandbox !== true) {
+        alert('Could not open a separate sandbox room. Try again.');
+        return;
+      }
+      if (mode === 'reuse' && !forceNewRoom && !sandbox) {
         setHostRoomReuseModal({ roomId: created, tab: hostTab });
         return;
       }
@@ -714,6 +719,17 @@ const Home: React.FC = () => {
                     <ListMusic className="btn-icon" aria-hidden />
                     Plan rounds &amp; playlists
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void startHosting({ sandbox: true })}
+                    className="btn btn-secondary home-host-actions__secondary"
+                    disabled={isCreatingHostRoom}
+                  >
+                    Open a sandbox
+                  </button>
+                  <p className="home-card-lead home-sandbox-note">
+                    A separate room for experiments. Your show room stays as it is.
+                  </p>
                 </div>
 
                 <div className="home-host-events" style={{ marginTop: 18, textAlign: 'left' }}>

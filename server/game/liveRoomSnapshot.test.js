@@ -61,6 +61,7 @@ function sampleRoom() {
     freeSpaceEnabled: true,
     maxPlayerBingoCards: 2,
     manualPlayerExtras: true,
+    sandbox: true,
   };
 }
 
@@ -77,6 +78,7 @@ describe('liveRoomSnapshot', () => {
     assert.equal(snap.playersByClientId[0].clientId, 'cid-ada');
     assert.ok(snap.cardsByClientId['cid-ada']);
     assert.equal(snap.needsHostResume, true);
+    assert.equal(snap.sandbox, true);
     assert.equal(snap.host, undefined);
   });
 
@@ -98,6 +100,7 @@ describe('liveRoomSnapshot', () => {
     assert.equal(room.freeSpaceEnabled, true);
     assert.equal(room.maxPlayerBingoCards, 2);
     assert.equal(room.manualPlayerExtras, true);
+    assert.equal(room.sandbox, true);
     assert.equal(room.snapshotPlayersByClientId[0].extraCardAllowance, 2);
     assert.equal(room.snapshotPlayersByClientId[0].nightPass, true);
   });
@@ -108,6 +111,13 @@ describe('liveRoomSnapshot', () => {
     assert.equal(room.currentSong.id, 'b');
     assert.ok(room.calledSongIds.includes(room.currentSong.id));
     assert.equal(room.playlistSongs[room.currentSongIndex].id, 'b');
+  });
+
+  it('a show room without the flag does not come back as a sandbox', () => {
+    const show = sampleRoom();
+    delete show.sandbox;
+    const room = hydrateRoom(serializeRoom(show));
+    assert.equal(room.sandbox, false);
   });
 
   it('shouldPersistRoom skips empty waiting lobbies', () => {

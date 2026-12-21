@@ -1865,6 +1865,13 @@ body {
   width: 100%;
 }
 
+.home-sandbox-note {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  text-align: left;
+}
+
 .home-host-guide a {
   color: #7dffc8;
   font-weight: 700;

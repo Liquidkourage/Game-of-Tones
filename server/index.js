@@ -3878,6 +3878,10 @@ function roomSimulatesSpotifyPlayback(room) {
   return !!room?.simulateSpotifyPlayback;
 }
 
+function roomIsSandbox(room) {
+  return room?.sandbox === true;
+}
+
 /** Spotify track ids are 22-char base62; YouTube video ids are often 11 chars. */
 function looksLikeSpotifyTrackId(id) {
   const s = String(id || '');
@@ -4532,6 +4536,7 @@ function emitRoomCallLogReset(roomId, room) {
     syncTimestamp: Date.now(),
     hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
     simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
+    sandbox: roomIsSandbox(room),
     mixFinalized: !!room.mixFinalized,
   };
   Object.assign(payload, publicDisplayRoomStateExtras(room));
@@ -5324,6 +5329,7 @@ function syncRoomStateAfterSongStart(roomId, room) {
     venueBranding: venueBrandingForRoom(room),
     tipJar: tipJarForRoom(room),
     simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
+    sandbox: roomIsSandbox(room),
     playedSongs: playedSongsPayloadForRoomState(room, playedSongIds),
     playedSongIds,
     totalPlayedCount: playedSongIds.length,
@@ -7087,6 +7093,7 @@ io.on('connection', (socket) => {
           /** When true, only in-person players can pause/end the round with a verified bingo; online players get unofficial bingo. */
           hybridInPersonPlusOnline: false,
           simulateSpotifyPlayback: false,
+          sandbox: false,
           playlistSongs: [],
           currentSongIndex: 0,
           // Pre-queue system removed for deterministic playback
@@ -7499,6 +7506,7 @@ io.on('connection', (socket) => {
       participantId: player.participantId || null,
       playerCount: getNonHostPlayerCount(room),
       hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
+      sandbox: roomIsSandbox(room),
       venueBranding: venueBrandingForRoom(room),
     tipJar: tipJarForRoom(room),
     });
@@ -7543,6 +7551,7 @@ io.on('connection', (socket) => {
             selectedDeviceId: room.selectedDeviceId || null,
             hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
             simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
+            sandbox: roomIsSandbox(room),
             publicDisplayFontSize: room.publicDisplayFontSize || 1.0,
             publicDisplayCallListMode: room.publicDisplayCallListMode || 'auto',
             letterRevealIntervalSec: letterRevealIntervalSecForRoom(room),
@@ -8995,6 +9004,13 @@ io.on('connection', (socket) => {
         reply({ ok: false, message: 'Only the host can add virtual players.' });
         return;
       }
+      if (!roomIsSandbox(room)) {
+        reply({
+          ok: false,
+          message: 'Virtual players stay in a sandbox room. Open one from the host home.',
+        });
+        return;
+      }
       const result = virtualPlayers.addVirtualPlayers(room, count);
       for (const player of result.players) {
         emitToHostAndDisplays(roomId, room, 'player-joined', {
@@ -9049,6 +9065,10 @@ io.on('connection', (socket) => {
       const room = rooms.get(roomId);
       if (!room || !participantIdentity.requireHost(socket, room)) {
         reply({ ok: false, message: 'Only the host can remove virtual players.' });
+        return;
+      }
+      if (!roomIsSandbox(room)) {
+        reply({ ok: false, message: 'This show room has no virtual players to remove.' });
         return;
       }
       const { removedIds } = virtualPlayers.removeVirtualPlayers(room);
@@ -10903,6 +10923,7 @@ io.on('connection', (socket) => {
         roundStartCountdownEndsAt: roundStartCountdownEndsAtForClient(room),
         hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
         simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
+        sandbox: roomIsSandbox(room),
       };
 
       const syncingPlayer = room.players.get(socket.id);
@@ -18447,31 +18468,36 @@ async function requireHostOrgBillingAccess(uid, res) {
  * idempotent if this host already owns that id; otherwise try random suffixes.
  */
 function allocateHostOwnedRoom(uid, options = {}) {
-  const forceNew = options.forceNew === true;
+  const sandbox = options.sandbox === true;
+  const forceNew = options.forceNew === true || sandbox;
   const base = hostAuth.buildDefaultRoomCode(uid);
-  const candidates = [base];
+  const candidates = [];
+  // A sandbox never reuses the show room code, even when that room is not in memory.
+  if (!sandbox) candidates.push(base);
   for (let i = 0; i < 32; i++) {
     candidates.push(`${base}${Math.random().toString(36).slice(2, 6)}`);
   }
   for (const code of candidates) {
+    if (sandbox && code === base) continue;
     if (!rooms.has(code)) {
-      return { code, mode: 'create' };
+      return { code, mode: 'create', sandbox };
     }
+    if (sandbox) continue;
     const room = rooms.get(code);
     if (!room || typeof room !== 'object') {
       rooms.delete(code);
-      return { code, mode: 'create' };
+      return { code, mode: 'create', sandbox: false };
     }
     const owner = room.ownerUserId;
     if (owner == null) {
       room.ownerUserId = uid;
       cancelPendingRoomCleanup(code, 'room claimed by host');
-      return { code, mode: 'claim' };
+      return { code, mode: 'claim', sandbox: false };
     }
     if (Number(owner) === Number(uid)) {
       if (!forceNew) {
         cancelPendingRoomCleanup(code, 'room reused by owner');
-        return { code, mode: 'reuse' };
+        return { code, mode: 'reuse', sandbox: false };
       }
       continue;
     }
@@ -18488,11 +18514,18 @@ app.post('/api/host/rooms', async (req, res) => {
     if (!db) return res.status(503).json({ error: 'DATABASE_URL required' });
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const forceNewRoom = body.forceNewRoom === true || body.forceNew === true;
-    const picked = allocateHostOwnedRoom(uid, { forceNew: forceNewRoom });
+    const sandbox = body.sandbox === true;
+    const picked = allocateHostOwnedRoom(uid, { forceNew: forceNewRoom || sandbox, sandbox });
     if (!picked) {
       return res.status(409).json({ error: 'room_code_collision', message: 'Try again in a moment.' });
     }
     const { code, mode } = picked;
+    if (sandbox && mode !== 'create') {
+      return res.status(409).json({
+        error: 'sandbox_needs_new_room',
+        message: 'Could not open a separate sandbox room. Try again.',
+      });
+    }
     if (mode === 'create') {
       const newRoom = {
         id: code,
@@ -18508,6 +18541,7 @@ app.post('/api/host/rooms', async (req, res) => {
         volume: 100,
         hybridInPersonPlusOnline: false,
         simulateSpotifyPlayback: false,
+        sandbox: sandbox === true,
         playlistSongs: [],
         currentSongIndex: 0,
         pattern: 'line',
@@ -18539,7 +18573,7 @@ app.post('/api/host/rooms', async (req, res) => {
         console.error('resolveRoomVenueBranding:', e?.message || e);
       }
     }
-    return res.json({ roomId: code, ownerUserId: uid, mode });
+    return res.json({ roomId: code, ownerUserId: uid, mode, sandbox: sandbox === true && mode === 'create' });
   } catch (e) {
     console.error('POST /api/host/rooms:', e);
     res.status(500).json({ error: 'Failed to create room', message: e?.message || 'Failed to create room' });

@@ -642,6 +642,23 @@
   font-size: 1.15rem;
 }
 
+.host-glass-theme .host-sandbox-banner {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 179, 71, 0.16);
+  border: 1px solid rgba(255, 179, 71, 0.45);
+  color: #ffb347;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.host-glass-theme .host-header__sandbox {
+  color: #ffb347;
+  font-weight: 800;
+}
+
 .host-glass-theme .host-header__room-pill {
   display: inline-flex;
   align-items: center;
