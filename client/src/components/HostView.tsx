@@ -200,6 +200,7 @@ import { acquireHostRoomSocket, scheduleReleaseHostRoomSocket } from '../utils/h
 import HostPlayersPanel from './host/HostPlayersPanel';
 import HostRequestsPanel from './host/HostRequestsPanel';
 import HostSettingsPanel from './host/HostSettingsPanel';
+import { readFeatureFlagView, type HostFeatureFlagView } from './host/HostLabsPanel';
 import CleanEditReview from './host/CleanEditReview';
 import HostPreShowChecklist, { type PreShowCheckItem } from './host/HostPreShowChecklist';
 import HostRoundTimeline from './host/HostRoundTimeline';
@@ -2002,7 +2003,7 @@ const HostView: React.FC = () => {
   const [venueSpotifyJamMode, setVenueSpotifyJamMode] = useState(false);
   /** Test mode: advance the call board without Spotify Connect player API calls. */
   const [simulateSpotifyPlayback, setSimulateSpotifyPlayback] = useState(false);
-  const [roomIsSandbox, setRoomIsSandbox] = useState(false);
+  const [featureFlags, setFeatureFlags] = useState<HostFeatureFlagView | null>(null);
   /** Opt-in: auto-push "Played — …" Spotify playlists at round end (default off). */
   const [autoCreatePlayedSpotifyPlaylist, setAutoCreatePlayedSpotifyPlaylist] = useState(false);
   const autoCreatePlayedSpotifyPlaylistRef = useRef(false);
@@ -5696,6 +5697,11 @@ const HostView: React.FC = () => {
       showToast(message, data?.ok === false ? 'error' : 'success');
     });
 
+    newSocket.on('feature-flags', (data: any) => {
+      const next = readFeatureFlagView(data);
+      if (next) setFeatureFlags(next);
+    });
+
     // Listen for pattern updates
     newSocket.on('pattern-updated', (data: any) => {
       if (data?.pattern) {
@@ -5860,9 +5866,8 @@ const HostView: React.FC = () => {
       if (typeof payload?.simulateSpotifyPlayback === 'boolean') {
         setSimulateSpotifyPlayback(payload.simulateSpotifyPlayback);
       }
-      if (typeof payload?.sandbox === 'boolean') {
-        setRoomIsSandbox(payload.sandbox);
-      }
+      const nextFlags = readFeatureFlagView(payload?.featureFlags);
+      if (nextFlags) setFeatureFlags(nextFlags);
       if (payload?.pattern) {
         const incomingPat = payload.pattern === 'blackout' ? 'full_card' : payload.pattern;
         setPattern(incomingPat);
@@ -6491,9 +6496,8 @@ const HostView: React.FC = () => {
       if (typeof data?.hybridInPersonPlusOnline === 'boolean') {
         setHybridInPersonPlusOnline(data.hybridInPersonPlusOnline);
       }
-      if (typeof data?.sandbox === 'boolean') {
-        setRoomIsSandbox(data.sandbox);
-      }
+      const joinedFlags = readFeatureFlagView(data?.featureFlags);
+      if (joinedFlags) setFeatureFlags(joinedFlags);
       addLog(`Joined room ${roomId} successfully`, 'info');
       if (roomId) {
         newSocket.emit('sync-state', { roomId });
@@ -16727,6 +16731,22 @@ const HostView: React.FC = () => {
     socket.emit('host-remove-virtual-players', { roomId });
   }, [socket, roomId]);
 
+  const handleFeatureFlag = useCallback(
+    (id: string, on: boolean) => {
+      if (!socket || !roomId) return;
+      socket.emit('host-set-feature-flag', { roomId, id, on });
+    },
+    [socket, roomId],
+  );
+
+  const handleFeatureSafeMode = useCallback(
+    (on: boolean) => {
+      if (!socket || !roomId) return;
+      socket.emit('host-set-feature-safe-mode', { roomId, on });
+    },
+    [socket, roomId],
+  );
+
   const handleCopyJoinLink = useCallback(() => {
     const url = `${window.location.origin}/?room=${encodeURIComponent(roomId || '')}`;
     void navigator.clipboard.writeText(url).then(
@@ -16846,11 +16866,6 @@ const HostView: React.FC = () => {
                 <span className="host-header__role">Host</span>
               </span>
             </h1>
-            {roomIsSandbox ? (
-              <p className="host-sandbox-banner" role="status">
-                Sandbox. Experiments in this room stay here. Your show room is unchanged.
-              </p>
-            ) : null}
             <p className="host-header__room-pill">
               {gameState === 'playing' ? (
                 <span className="host-header__live-dot" aria-hidden />
@@ -16863,12 +16878,6 @@ const HostView: React.FC = () => {
                     ? ' · Ended'
                     : ' · Setup'}
               </span>
-              {roomIsSandbox ? (
-                <span className="host-header__sandbox" title="Experiments in this room stay here">
-                  {' '}
-                  · Sandbox
-                </span>
-              ) : null}
               {simulateSpotifyPlayback ? (
                 <span
                   className="host-header__state"
@@ -17288,7 +17297,9 @@ const HostView: React.FC = () => {
                   onCopyJoinLink={handleCopyJoinLink}
                   onAddVirtualPlayers={handleAddVirtualPlayers}
                   onRemoveVirtualPlayers={handleRemoveVirtualPlayers}
-                  sandbox={roomIsSandbox}
+                  practicePlayersOn={
+                    featureFlags?.flags.some((flag) => flag.id === 'virtual-players' && flag.active) === true
+                  }
                 />
               </div>
             ) : null}
@@ -17391,6 +17402,9 @@ const HostView: React.FC = () => {
                 onFindCleanRecordings={findCleanRecordings}
                 findCleanBusy={cleanEditBusy}
                 findCleanDisabled={!roomId}
+                featureFlags={featureFlags}
+                onFeatureFlag={handleFeatureFlag}
+                onFeatureSafeMode={handleFeatureSafeMode}
               />
               {cleanEditReview ? (
                 <CleanEditReview

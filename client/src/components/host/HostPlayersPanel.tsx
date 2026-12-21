@@ -18,7 +18,7 @@ type HostPlayersPanelProps = {
   onCopyJoinLink: () => void;
   onAddVirtualPlayers: (count: number) => void;
   onRemoveVirtualPlayers: () => void;
-  sandbox: boolean;
+  practicePlayersOn: boolean;
 };
 
 const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
@@ -29,7 +29,7 @@ const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
   onCopyJoinLink,
   onAddVirtualPlayers,
   onRemoveVirtualPlayers,
-  sandbox,
+  practicePlayersOn,
 }) => {
   const [virtualCountToAdd, setVirtualCountToAdd] = useState(8);
   const virtualCount = roster.filter((player) => player.isVirtual).length;
@@ -107,12 +107,13 @@ const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
         )}
       </section>
 
-      {sandbox ? (
+      {practicePlayersOn || virtualCount > 0 ? (
       <section className="host-glass-panel host-players-workspace__virtual">
-        <h2 className="host-players-workspace__title">Virtual test</h2>
+        <h2 className="host-players-workspace__title">Practice players</h2>
         <p className="host-players-workspace__virtual-copy">
-          One experiment in this sandbox: practice players with no phones. They get cards, mark
-          songs this room has already called, and call bingo once.
+          {practicePlayersOn
+            ? 'These players have no phones. They get cards, mark songs this room has already called, and call bingo once.'
+            : 'These practice players finish this round. They leave when the next round starts.'}
         </p>
         <div className="host-players-workspace__virtual-actions">
           <label className="host-players-workspace__virtual-count">
@@ -134,6 +135,7 @@ const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
           <button
             type="button"
             className="btn-secondary"
+            disabled={!practicePlayersOn}
             onClick={() => onAddVirtualPlayers(virtualCountToAdd)}
           >
             Add virtual players

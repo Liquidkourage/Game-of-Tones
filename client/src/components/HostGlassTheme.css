@@ -642,21 +642,84 @@
   font-size: 1.15rem;
 }
 
-.host-glass-theme .host-sandbox-banner {
-  margin: 8px 0 0;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: rgba(255, 179, 71, 0.16);
-  border: 1px solid rgba(255, 179, 71, 0.45);
-  color: #ffb347;
-  font-size: 0.82rem;
+.host-glass-theme .host-labs-lead,
+.host-glass-theme .host-labs-empty {
+  margin: 0 0 12px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+
+.host-glass-theme .host-labs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.host-glass-theme .host-labs-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.host-glass-theme .host-labs-row__name {
   font-weight: 700;
+  color: #fff;
+}
+
+.host-glass-theme .host-labs-row__detail {
+  color: rgba(255, 255, 255, 0.68);
+  font-size: 0.82rem;
   line-height: 1.35;
 }
 
-.host-glass-theme .host-header__sandbox {
-  color: #ffb347;
-  font-weight: 800;
+.host-glass-theme .host-labs-switch {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.host-glass-theme .host-labs-switch:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.host-glass-theme .host-labs-switch__knob {
+  display: block;
+  width: 44px;
+  height: 26px;
+  margin: 9px auto;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  position: relative;
+}
+
+.host-glass-theme .host-labs-switch__knob::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.host-glass-theme .host-labs-switch--on .host-labs-switch__knob {
+  background: #7c3aed;
+}
+
+.host-glass-theme .host-labs-switch--on .host-labs-switch__knob::after {
+  left: 21px;
 }
 
 .host-glass-theme .host-header__room-pill {

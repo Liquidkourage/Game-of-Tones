@@ -30,6 +30,7 @@ const PLAIN_FIELDS = [
   'hybridInPersonPlusOnline',
   'simulateSpotifyPlayback',
   'sandbox',
+  'featureFlags',
   'playlistSongs',
   'finalizedSongOrder',
   'finalizedSongs',
@@ -204,6 +205,8 @@ function hydrateRoom(state) {
     hybridInPersonPlusOnline: !!state.hybridInPersonPlusOnline,
     simulateSpotifyPlayback: !!state.simulateSpotifyPlayback,
     sandbox: state.sandbox === true,
+    featureFlags:
+      state.featureFlags && typeof state.featureFlags === 'object' ? state.featureFlags : undefined,
     playlistSongs: Array.isArray(state.playlistSongs) ? state.playlistSongs : [],
     finalizedSongOrder: Array.isArray(state.finalizedSongOrder) ? state.finalizedSongOrder : [],
     finalizedSongs: Array.isArray(state.finalizedSongs) ? state.finalizedSongs : [],

@@ -10,6 +10,7 @@ import HostTipActivityList, {
   type HostTipNightProgress,
 } from './HostTipActivityList';
 import HostPlayerFeedbackList, { type PlayerFeedbackEntry } from './HostPlayerFeedbackList';
+import HostLabsPanel, { type HostFeatureFlagView } from './HostLabsPanel';
 import type { HostActivityEntry } from '../../host/hostActivityLog';
 import {
   DEFAULT_PLAYLIST_TITLE_FLAGS,
@@ -110,6 +111,9 @@ type HostSettingsPanelProps = {
   onFindCleanRecordings: () => void;
   findCleanBusy: boolean;
   findCleanDisabled: boolean;
+  featureFlags: HostFeatureFlagView | null;
+  onFeatureFlag: (id: string, on: boolean) => void;
+  onFeatureSafeMode: (on: boolean) => void;
 };
 
 const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
@@ -169,6 +173,9 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   onFindCleanRecordings,
   findCleanBusy,
   findCleanDisabled,
+  featureFlags,
+  onFeatureFlag,
+  onFeatureSafeMode,
 }) => {
   const lettersIncomplete = bingoColumnLetters.length > 0 && bingoColumnLetters.length < 5;
   const letterRevealEnabled = publicDisplayTitleRevealMode === 'letter';
@@ -179,6 +186,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   return (
     <div className="host-settings-workspace">
       <div className="host-settings-workspace__main">
+      <HostLabsPanel view={featureFlags} onFlag={onFeatureFlag} onSafeMode={onFeatureSafeMode} />
       <section className="host-glass-panel host-settings-cockpit" aria-label="Game defaults">
         <div className="host-settings-cockpit__header">
           <h2 className="host-settings-cockpit__title">Game defaults</h2>

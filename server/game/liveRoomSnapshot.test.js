@@ -62,6 +62,12 @@ function sampleRoom() {
     maxPlayerBingoCards: 2,
     manualPlayerExtras: true,
     sandbox: true,
+    featureFlags: {
+      requested: { 'virtual-players': true },
+      requestedSafeMode: false,
+      active: { 'virtual-players': false },
+      activeSafeMode: false,
+    },
   };
 }
 
@@ -79,6 +85,8 @@ describe('liveRoomSnapshot', () => {
     assert.ok(snap.cardsByClientId['cid-ada']);
     assert.equal(snap.needsHostResume, true);
     assert.equal(snap.sandbox, true);
+    assert.equal(snap.featureFlags.active['virtual-players'], false);
+    assert.equal(snap.featureFlags.requested['virtual-players'], true);
     assert.equal(snap.host, undefined);
   });
 
@@ -101,6 +109,8 @@ describe('liveRoomSnapshot', () => {
     assert.equal(room.maxPlayerBingoCards, 2);
     assert.equal(room.manualPlayerExtras, true);
     assert.equal(room.sandbox, true);
+    assert.equal(room.featureFlags.active['virtual-players'], false);
+    assert.equal(room.featureFlags.requested['virtual-players'], true);
     assert.equal(room.snapshotPlayersByClientId[0].extraCardAllowance, 2);
     assert.equal(room.snapshotPlayersByClientId[0].nightPass, true);
   });

@@ -51,6 +51,7 @@ const participantIdentity = require('./game/participantIdentity');
 const { roomStateSafeForPlayers } = require('./game/roomStateForPlayers');
 const manualPlayerExtras = require('./game/manualPlayerExtras');
 const virtualPlayers = require('./game/virtualPlayers');
+const roomFeatureFlags = require('./game/roomFeatureFlags');
 const {
   beginRoundStartCountdown,
   roundStartCountdownEndsAtForClient,
@@ -3878,8 +3879,32 @@ function roomSimulatesSpotifyPlayback(room) {
   return !!room?.simulateSpotifyPlayback;
 }
 
-function roomIsSandbox(room) {
-  return room?.sandbox === true;
+function emitFeatureFlagsToHosts(roomId, room) {
+  emitToHostOnly(roomId, room, 'feature-flags', roomFeatureFlags.view(room));
+}
+
+function sweepInactiveVirtualPlayers(roomId, room) {
+  if (!room || roomFeatureFlags.isActive(room, 'virtual-players')) return;
+  const { removedIds } = virtualPlayers.removeVirtualPlayers(room);
+  if (!removedIds.length) return;
+  dropVirtualBingoClaims(room, roomId, removedIds);
+  for (const playerId of removedIds) {
+    emitToHostAndDisplays(roomId, room, 'player-left', {
+      playerId,
+      playerName: 'Virtual player',
+      playerCount: getNonHostPlayerCount(room),
+    });
+  }
+  emitRoomPlayersRosterToHosts(roomId, room);
+  sendPlayerCardUpdates(roomId, true);
+}
+
+/** Requests made during the previous round become this round's behavior before cards are dealt. */
+function applyFeatureFlagsForRoundStart(roomId, room) {
+  if (!room) return;
+  roomFeatureFlags.noteRoundStarting(room);
+  sweepInactiveVirtualPlayers(roomId, room);
+  emitFeatureFlagsToHosts(roomId, room);
 }
 
 /** Spotify track ids are 22-char base62; YouTube video ids are often 11 chars. */
@@ -4536,7 +4561,6 @@ function emitRoomCallLogReset(roomId, room) {
     syncTimestamp: Date.now(),
     hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
     simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
-    sandbox: roomIsSandbox(room),
     mixFinalized: !!room.mixFinalized,
   };
   Object.assign(payload, publicDisplayRoomStateExtras(room));
@@ -5329,7 +5353,6 @@ function syncRoomStateAfterSongStart(roomId, room) {
     venueBranding: venueBrandingForRoom(room),
     tipJar: tipJarForRoom(room),
     simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
-    sandbox: roomIsSandbox(room),
     playedSongs: playedSongsPayloadForRoomState(room, playedSongIds),
     playedSongIds,
     totalPlayedCount: playedSongIds.length,
@@ -7506,7 +7529,7 @@ io.on('connection', (socket) => {
       participantId: player.participantId || null,
       playerCount: getNonHostPlayerCount(room),
       hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
-      sandbox: roomIsSandbox(room),
+      featureFlags: effectiveIsHost ? roomFeatureFlags.view(room) : undefined,
       venueBranding: venueBrandingForRoom(room),
     tipJar: tipJarForRoom(room),
     });
@@ -7551,7 +7574,7 @@ io.on('connection', (socket) => {
             selectedDeviceId: room.selectedDeviceId || null,
             hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
             simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
-            sandbox: roomIsSandbox(room),
+            featureFlags: roomFeatureFlags.view(room),
             publicDisplayFontSize: room.publicDisplayFontSize || 1.0,
             publicDisplayCallListMode: room.publicDisplayCallListMode || 'auto',
             letterRevealIntervalSec: letterRevealIntervalSecForRoom(room),
@@ -8995,6 +9018,37 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('host-set-feature-flag', (data = {}) => {
+    try {
+      const { roomId, id, on } = data;
+      const room = rooms.get(roomId);
+      if (!room || !participantIdentity.requireHost(socket, room)) return;
+      if (!roomFeatureFlags.setFlag(room, id, on === true)) {
+        socket.emit('error', { message: 'That experiment is not available.' });
+        return;
+      }
+      if (!roomFeatureFlags.roundIsLive(room)) sweepInactiveVirtualPlayers(roomId, room);
+      emitFeatureFlagsToHosts(roomId, room);
+      scheduleLiveRoomSnapshot(roomId);
+    } catch (error) {
+      console.error('host-set-feature-flag:', error?.message || error);
+    }
+  });
+
+  socket.on('host-set-feature-safe-mode', (data = {}) => {
+    try {
+      const { roomId, on } = data;
+      const room = rooms.get(roomId);
+      if (!room || !participantIdentity.requireHost(socket, room)) return;
+      roomFeatureFlags.setSafeMode(room, on === true);
+      if (!roomFeatureFlags.roundIsLive(room)) sweepInactiveVirtualPlayers(roomId, room);
+      emitFeatureFlagsToHosts(roomId, room);
+      scheduleLiveRoomSnapshot(roomId);
+    } catch (error) {
+      console.error('host-set-feature-safe-mode:', error?.message || error);
+    }
+  });
+
   socket.on('host-add-virtual-players', async (data = {}) => {
     const reply = (payload) => socket.emit('virtual-players-updated', payload);
     try {
@@ -9004,10 +9058,10 @@ io.on('connection', (socket) => {
         reply({ ok: false, message: 'Only the host can add virtual players.' });
         return;
       }
-      if (!roomIsSandbox(room)) {
+      if (!roomFeatureFlags.isActive(room, 'virtual-players')) {
         reply({
           ok: false,
-          message: 'Virtual players stay in a sandbox room. Open one from the host home.',
+          message: 'Turn on Practice players in Settings, under Labs. If a round is live, it starts next round.',
         });
         return;
       }
@@ -9067,8 +9121,8 @@ io.on('connection', (socket) => {
         reply({ ok: false, message: 'Only the host can remove virtual players.' });
         return;
       }
-      if (!roomIsSandbox(room)) {
-        reply({ ok: false, message: 'This show room has no virtual players to remove.' });
+      if (!roomFeatureFlags.isActive(room, 'virtual-players') && virtualPlayers.countVirtualPlayers(room) === 0) {
+        reply({ ok: false, message: 'Practice players are off.' });
         return;
       }
       const { removedIds } = virtualPlayers.removeVirtualPlayers(room);
@@ -10923,13 +10977,13 @@ io.on('connection', (socket) => {
         roundStartCountdownEndsAt: roundStartCountdownEndsAtForClient(room),
         hybridInPersonPlusOnline: !!room.hybridInPersonPlusOnline,
         simulateSpotifyPlayback: roomSimulatesSpotifyPlayback(room),
-        sandbox: roomIsSandbox(room),
       };
 
       const syncingPlayer = room.players.get(socket.id);
       if (socket.id === room.host || syncingPlayer?.isHost) {
         payload.playerFeedback = Array.isArray(room.playerFeedback) ? room.playerFeedback : [];
         payload.songRequests = Array.isArray(room.songRequests) ? room.songRequests : [];
+        payload.featureFlags = roomFeatureFlags.view(room);
       }
       
       Object.assign(payload, publicDisplayRoomStateExtras(room));
@@ -11230,6 +11284,9 @@ io.on('connection', (socket) => {
           }
         }
         routineServerLog('✅ Starting game for room:', roomId);
+      if (!roomFeatureFlags.roundIsLive(room)) {
+        applyFeatureFlagsForRoundStart(roomId, room);
+      }
       room.gameState = 'playing';
       {
         const tempoVolume = Number(data?.tempoVolume);
@@ -11800,6 +11857,7 @@ io.on('connection', (socket) => {
         setTimeout(async () => {
           try {
             routineServerLog('🔄 Retrying game start for recreated room:', roomId);
+            applyFeatureFlagsForRoundStart(roomId, newRoom);
             newRoom.gameState = 'playing';
             newRoom.snippetLength = snippetLength;
             newRoom.playlists = playlists;
