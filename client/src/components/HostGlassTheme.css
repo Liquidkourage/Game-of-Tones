@@ -2743,65 +2743,13 @@
   animation: host-org-billing-spin 0.9s linear infinite;
 }
 
-/* --- Game-tab layout presets (Settings ? Game layout) --- */
+/* --- Host layout (Settings) --- */
 
-.host-glass-theme .host-game-layout-picker__lead {
-  margin: 4px 0 0;
-  font-size: 0.82rem;
-  color: rgba(255, 255, 255, 0.62);
+.host-glass-theme .host-settings-layout-hint {
+  margin: 0;
+  font-size: 0.78rem;
   line-height: 1.4;
-  font-weight: 500;
-}
-
-.host-glass-theme .host-game-layout-picker {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
-  gap: 10px;
-  margin-top: 12px;
-}
-
-.host-glass-theme .host-game-layout-picker__card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 10px;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(0, 0, 0, 0.22);
-  color: rgba(255, 255, 255, 0.88);
-  text-align: left;
-  cursor: pointer;
-  font-family: inherit;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.host-glass-theme .host-game-layout-picker__card:hover {
-  border-color: rgba(167, 139, 250, 0.45);
-  background: rgba(72, 52, 120, 0.28);
-}
-
-.host-glass-theme .host-game-layout-picker__card.is-selected {
-  border-color: rgba(94, 234, 212, 0.55);
-  box-shadow: 0 0 0 1px rgba(94, 234, 212, 0.25);
-  background: rgba(16, 60, 52, 0.35);
-}
-
-.host-glass-theme .host-game-layout-preview {
-  color: rgba(255, 255, 255, 0.75);
-  display: block;
-}
-
-.host-glass-theme .host-game-layout-picker__name {
-  font-size: 0.88rem;
-  font-weight: 800;
-  letter-spacing: 0.02em;
-}
-
-.host-glass-theme .host-game-layout-picker__blurb {
-  font-size: 0.72rem;
-  line-height: 1.35;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.62);
   font-weight: 500;
 }
 

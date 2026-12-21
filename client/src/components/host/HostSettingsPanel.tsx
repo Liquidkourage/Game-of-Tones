@@ -21,86 +21,29 @@ const GAME_LAYOUT_OPTIONS: {
   {
     id: 'classic',
     name: 'Classic',
-    blurb: 'Full host chrome — prep cockpit, four-card Game grid, secondary panels open.',
+    blurb: 'Full host chrome, prep cockpit, and secondary panels.',
   },
   {
     id: 'focus',
     name: 'Focus',
-    blurb: 'Declutter whole host UI; Game centers Now Playing; hide secondary panels.',
+    blurb: 'Decluttered host UI. Game centers Now Playing.',
   },
   {
     id: 'transport',
     name: 'Transport',
-    blurb: 'Playback-first host shell; Now Playing + call log; Bump/Mark in Quick → More.',
+    blurb: 'Playback-first. Now Playing and call log up front.',
   },
   {
     id: 'compact',
     name: 'Compact',
-    blurb: 'Denser spacing across every tab; Game stacks tight with a status chip.',
+    blurb: 'Denser spacing on every tab.',
   },
   {
     id: 'show_desk',
     name: 'Show desk',
-    blurb: 'Show-night desk across the host UI; bingo verify + Reject/Resume/End up front.',
+    blurb: 'Bingo verify and show controls up front.',
   },
 ];
-
-/** Tiny wireframe preview — layout readable, no theme colors. */
-function GameLayoutPreview({ id }: { id: GameLayout }) {
-  const stroke = 'currentColor';
-  const fill = 'currentColor';
-  return (
-    <svg
-      className="host-game-layout-preview"
-      viewBox="0 0 72 48"
-      width={72}
-      height={48}
-      aria-hidden
-    >
-      {id === 'classic' ? (
-        <>
-          <rect x="2" y="2" width="32" height="18" rx="2" fillOpacity="0.22" stroke={stroke} strokeWidth="1.2" />
-          <rect x="38" y="2" width="32" height="44" rx="2" fillOpacity="0.12" stroke={stroke} strokeWidth="1.2" />
-          <rect x="2" y="24" width="32" height="10" rx="2" fillOpacity="0.16" stroke={stroke} strokeWidth="1.2" />
-          <rect x="2" y="36" width="32" height="10" rx="2" fillOpacity="0.1" stroke={stroke} strokeWidth="1.2" />
-        </>
-      ) : null}
-      {id === 'focus' ? (
-        <>
-          <rect x="2" y="2" width="68" height="20" rx="2" fillOpacity="0.22" stroke={stroke} strokeWidth="1.2" />
-          <rect x="2" y="26" width="68" height="20" rx="2" fillOpacity="0.12" stroke={stroke} strokeWidth="1.2" />
-          <rect x="8" y="30" width="20" height="3" rx="1" fill={fill} fillOpacity="0.35" />
-          <rect x="8" y="36" width="28" height="3" rx="1" fill={fill} fillOpacity="0.25" />
-          <rect x="8" y="42" width="16" height="3" rx="1" fill={fill} fillOpacity="0.2" />
-        </>
-      ) : null}
-      {id === 'transport' ? (
-        <>
-          <rect x="2" y="2" width="34" height="44" rx="2" fillOpacity="0.22" stroke={stroke} strokeWidth="1.2" />
-          <rect x="40" y="2" width="30" height="44" rx="2" fillOpacity="0.12" stroke={stroke} strokeWidth="1.2" />
-          <rect x="46" y="8" width="18" height="3" rx="1" fill={fill} fillOpacity="0.3" />
-          <rect x="46" y="14" width="18" height="3" rx="1" fill={fill} fillOpacity="0.22" />
-          <rect x="46" y="20" width="14" height="3" rx="1" fill={fill} fillOpacity="0.18" />
-        </>
-      ) : null}
-      {id === 'compact' ? (
-        <>
-          <rect x="6" y="3" width="60" height="8" rx="2" fillOpacity="0.14" stroke={stroke} strokeWidth="1.2" />
-          <rect x="6" y="14" width="60" height="14" rx="2" fillOpacity="0.22" stroke={stroke} strokeWidth="1.2" />
-          <rect x="6" y="31" width="60" height="6" rx="2" fillOpacity="0.16" stroke={stroke} strokeWidth="1.2" />
-          <rect x="6" y="40" width="60" height="5" rx="2" fillOpacity="0.1" stroke={stroke} strokeWidth="1.2" />
-        </>
-      ) : null}
-      {id === 'show_desk' ? (
-        <>
-          <rect x="2" y="2" width="68" height="10" rx="2" fillOpacity="0.28" stroke={stroke} strokeWidth="1.2" />
-          <rect x="2" y="16" width="34" height="30" rx="2" fillOpacity="0.2" stroke={stroke} strokeWidth="1.2" />
-          <rect x="40" y="16" width="30" height="30" rx="2" fillOpacity="0.12" stroke={stroke} strokeWidth="1.2" />
-        </>
-      ) : null}
-    </svg>
-  );
-}
 
 type HostSettingsPanelProps = {
   roomId: string | null;
@@ -210,43 +153,47 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   const lettersIncomplete = bingoColumnLetters.length > 0 && bingoColumnLetters.length < 5;
   const letterRevealEnabled = publicDisplayTitleRevealMode === 'letter';
   const selectedLayout = GAME_LAYOUT_IDS.includes(gameLayout) ? gameLayout : 'classic';
+  const selectedLayoutOption =
+    GAME_LAYOUT_OPTIONS.find((opt) => opt.id === selectedLayout) ?? GAME_LAYOUT_OPTIONS[0];
 
   return (
     <div className="host-settings-workspace">
       <section className="host-glass-panel host-settings-cockpit" aria-label="Host layout">
-        <div className="host-settings-cockpit__header host-settings-cockpit__header--stack">
+        <div className="host-settings-cockpit__header">
           <h2 className="host-settings-cockpit__title">
             <LayoutTemplate className="host-settings-workspace__title-icon" aria-hidden />
             Host layout
           </h2>
         </div>
-        <p className="host-game-layout-picker__lead">
-          Arranges the whole host UI (Game, Rounds, Setup, Display, and chrome) — not only a live
-          round. Classic restores today’s full layout anytime.
-        </p>
-        <div className="host-game-layout-picker" role="radiogroup" aria-label="Host layout">
-          {GAME_LAYOUT_OPTIONS.map((opt) => {
-            const selected = selectedLayout === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                className={
-                  selected
-                    ? 'host-game-layout-picker__card is-selected'
-                    : 'host-game-layout-picker__card'
-                }
-                onClick={() => onGameLayoutChange(opt.id)}
-              >
-                <GameLayoutPreview id={opt.id} />
-                <span className="host-game-layout-picker__name">{opt.name}</span>
-                <span className="host-game-layout-picker__blurb">{opt.blurb}</span>
-              </button>
-            );
-          })}
+        <div className="host-settings-cockpit__row">
+          <div
+            className="host-settings-cockpit__segment"
+            role="radiogroup"
+            aria-label="Host layout"
+          >
+            {GAME_LAYOUT_OPTIONS.map((opt) => {
+              const selected = selectedLayout === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={
+                    selected
+                      ? 'host-settings-cockpit__seg-btn is-on'
+                      : 'host-settings-cockpit__seg-btn'
+                  }
+                  title={opt.blurb}
+                  onClick={() => onGameLayoutChange(opt.id)}
+                >
+                  {opt.name}
+                </button>
+              );
+            })}
+          </div>
         </div>
+        <p className="host-settings-layout-hint">{selectedLayoutOption.blurb}</p>
       </section>
 
       <section className="host-glass-panel host-settings-workspace__connection">
