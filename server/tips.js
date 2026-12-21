@@ -244,6 +244,67 @@ async function ensureHostTipsTable(db) {
     CREATE INDEX IF NOT EXISTS idx_host_tips_org_created
     ON host_tips (organization_id, created_at DESC)
   `);
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_host_tips_org_room_created
+    ON host_tips (organization_id, room_id, created_at DESC)
+  `);
+}
+
+const TIP_OPEN_RAILS = new Set(['venmo', 'cashapp', 'paypal', 'other']);
+
+function normalizeTipOpenRail(raw) {
+  const rail = trimStr(raw, 20).toLowerCase();
+  return TIP_OPEN_RAILS.has(rail) ? rail : '';
+}
+
+function tipJarHasOpenRail(tipJar, rail) {
+  const t = sanitizeTipJar(tipJar);
+  if (!t.enabled) return false;
+  if (rail === 'venmo') return !!t.links.venmo;
+  if (rail === 'cashapp') return !!t.links.cashapp;
+  if (rail === 'paypal') return !!t.links.paypal;
+  if (rail === 'other') return !!t.links.otherUrl;
+  return false;
+}
+
+function tipRailLabel(rail) {
+  if (rail === 'cashapp') return 'Cash App';
+  if (rail === 'paypal') return 'PayPal';
+  if (rail === 'venmo') return 'Venmo';
+  if (rail === 'other') return 'the tip link';
+  return 'card';
+}
+
+function hostTipMessage(tip) {
+  const who = trimStr(tip?.player_name || tip?.playerName, 80) || 'A player';
+  const cents = Number(tip?.amount_cents ?? tip?.amountCents);
+  const dollars = Number.isFinite(cents) && cents > 0 ? `$${(cents / 100).toFixed(2)}` : '';
+  const status = trimStr(tip?.status, 20) || 'completed';
+  const rail = trimStr(tip?.rail, 20) || 'stripe';
+  if (status === 'opened') {
+    const label = tipRailLabel(rail);
+    return dollars ? `${who} opened ${label} · ${dollars}` : `${who} opened ${label}`;
+  }
+  return dollars ? `${who} tipped ${dollars}` : `${who} tipped you`;
+}
+
+function hostTipPublicPayload(tip) {
+  if (!tip) return null;
+  const amountCents = Number(tip.amount_cents ?? tip.amountCents);
+  const created = tip.created_at || tip.createdAt;
+  const createdMs = created ? new Date(created).getTime() : Date.now();
+  const payload = {
+    id: String(tip.id),
+    roomId: tip.room_id || tip.roomId || null,
+    playerName: trimStr(tip.player_name || tip.playerName, 80) || 'A player',
+    amountCents: Number.isFinite(amountCents) && amountCents > 0 ? amountCents : null,
+    currency: trimStr(tip.currency, 8) || 'usd',
+    rail: trimStr(tip.rail, 20) || 'stripe',
+    status: trimStr(tip.status, 20) || 'completed',
+    createdAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
+  };
+  payload.message = hostTipMessage(payload);
+  return payload;
 }
 
 async function getTipJarForOrganization(db, organizationId) {
@@ -477,7 +538,7 @@ async function handleTipCheckoutCompleted(db, session) {
          stripe_checkout_session_id, status
        ) VALUES ($1,$2,$3,$4,$5,$6,'stripe',$7,'completed')
        ON CONFLICT (stripe_checkout_session_id) DO NOTHING
-       RETURNING id, organization_id, room_id, player_id, player_name, amount_cents, currency, created_at`,
+       RETURNING id, organization_id, room_id, player_id, player_name, amount_cents, currency, rail, status, created_at`,
       [
         organizationId,
         roomId,
@@ -496,6 +557,68 @@ async function handleTipCheckoutCompleted(db, session) {
   }
 }
 
+async function recordHostTipOpen(db, {
+  organizationId,
+  roomId,
+  playerId,
+  playerName,
+  amountCents,
+  rail,
+}) {
+  const openRail = normalizeTipOpenRail(rail);
+  if (!openRail) {
+    const err = new Error('Unknown tip link.');
+    err.code = 'tips_bad_rail';
+    throw err;
+  }
+  const tipJar = await getTipJarForOrganization(db, organizationId);
+  if (!tipJarHasOpenRail(tipJar, openRail)) {
+    const err = new Error('That tip link is not available.');
+    err.code = 'tips_rail_unavailable';
+    throw err;
+  }
+  await ensureHostTipsTable(db);
+  const cents = clampTipAmountCents(amountCents);
+  if (cents == null) {
+    const err = new Error(
+      `Tip amount must be between $${(TIP_MIN_CENTS / 100).toFixed(2)} and $${(TIP_MAX_CENTS / 100).toFixed(2)}.`,
+    );
+    err.code = 'tips_bad_amount';
+    throw err;
+  }
+  const ins = await db.query(
+    `INSERT INTO host_tips (
+       organization_id, room_id, player_id, player_name, amount_cents, currency, rail, status
+     ) VALUES ($1,$2,$3,$4,$5,'usd',$6,'opened')
+     RETURNING id, organization_id, room_id, player_id, player_name, amount_cents, currency, rail, status, created_at`,
+    [
+      organizationId,
+      String(roomId || '').trim() || null,
+      trimStr(playerId, 80) || null,
+      trimStr(playerName, 80) || null,
+      cents,
+      openRail,
+    ],
+  );
+  return ins.rows[0] || null;
+}
+
+async function listHostTips(db, { organizationId, roomId, limit = 50 }) {
+  await ensureHostTipsTable(db);
+  const cap = Math.min(100, Math.max(1, Math.round(Number(limit) || 50)));
+  const room = String(roomId || '').trim() || null;
+  const rows = await db.query(
+    `SELECT id, organization_id, room_id, player_id, player_name, amount_cents, currency, rail, status, created_at
+     FROM host_tips
+     WHERE organization_id = $1
+       AND ($2::text IS NULL OR room_id = $2)
+     ORDER BY created_at DESC
+     LIMIT $3`,
+    [organizationId, room, cap],
+  );
+  return rows.rows.map(hostTipPublicPayload).filter(Boolean);
+}
+
 module.exports = {
   TIP_MIN_CENTS,
   TIP_MAX_CENTS,
@@ -512,6 +635,12 @@ module.exports = {
   refreshConnectStatus,
   createHostTipCheckout,
   handleTipCheckoutCompleted,
+  recordHostTipOpen,
+  listHostTips,
+  hostTipPublicPayload,
+  hostTipMessage,
+  normalizeTipOpenRail,
+  tipJarHasOpenRail,
   clampTipAmountCents,
   publicAppOrigin,
 };

@@ -548,6 +548,21 @@ const PlayerView: React.FC = () => {
   const [tipStatus, setTipStatus] = useState<'idle' | 'checkout' | 'error' | 'venmo-copied'>('idle');
   const [tipError, setTipError] = useState('');
   const [tipVenmoHandle, setTipVenmoHandle] = useState('');
+  const notifyHostTipOpened = (rail: 'venmo' | 'cashapp' | 'paypal' | 'other') => {
+    if (!roomId) return;
+    void fetch(`${API_BASE || ''}/api/rooms/${encodeURIComponent(String(roomId))}/tips/opened`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rail,
+        amountCents: tipAmountCents,
+        playerName: playerName || '',
+        playerId: clientId || '',
+      }),
+    }).catch(() => {
+      /* Opening the tip app should not wait on the host ping. */
+    });
+  };
   const [hybridPrizeInPersonOnly, setHybridPrizeInPersonOnly] = useState(false);
   const wasReconnectingRef = useRef<boolean>(false);
   const [gameState, setGameState] = useState<GameState>({
@@ -3580,6 +3595,7 @@ const PlayerView: React.FC = () => {
                                               style={{ minHeight: 44 }}
                                               onClick={(e) => {
                                                 e.preventDefault();
+                                                notifyHostTipOpened('venmo');
                                                 void (async () => {
                                                   const { handle } = await openVenmoTip(
                                                     venmoSaved,
@@ -3603,6 +3619,7 @@ const PlayerView: React.FC = () => {
                                               target="_blank"
                                               rel="noopener noreferrer"
                                               style={{ minHeight: 44 }}
+                                              onClick={() => notifyHostTipOpened('cashapp')}
                                             >
                                               Cash App {amountLabel}
                                             </a>
@@ -3614,6 +3631,7 @@ const PlayerView: React.FC = () => {
                                               target="_blank"
                                               rel="noopener noreferrer"
                                               style={{ minHeight: 44 }}
+                                              onClick={() => notifyHostTipOpened('paypal')}
                                             >
                                               PayPal {amountLabel}
                                             </a>
@@ -3625,6 +3643,7 @@ const PlayerView: React.FC = () => {
                                               target="_blank"
                                               rel="noopener noreferrer"
                                               style={{ minHeight: 44 }}
+                                              onClick={() => notifyHostTipOpened('other')}
                                             >
                                               {tipJar.links.otherLabel || 'Tip link'}
                                             </a>

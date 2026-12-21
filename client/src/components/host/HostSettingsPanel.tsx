@@ -3,6 +3,7 @@ import { Copy, Download, Link2, LayoutTemplate } from 'lucide-react';
 import HostActivityFeed from './HostActivityFeed';
 import HostEventActivationBar from './HostEventActivationBar';
 import HostTipJarPanel from './HostTipJarPanel';
+import HostTipActivityList, { type HostTipActivityEntry } from './HostTipActivityList';
 import HostPlayerFeedbackList, { type PlayerFeedbackEntry } from './HostPlayerFeedbackList';
 import type { HostActivityEntry } from '../../host/hostActivityLog';
 import {
@@ -53,6 +54,7 @@ type HostSettingsPanelProps = {
   playerFeedback: PlayerFeedbackEntry[];
   onDownloadPlayerFeedback: () => void;
   onCopyPlayerFeedback: () => void;
+  tipEntries: HostTipActivityEntry[];
   hybridInPersonPlusOnline: boolean;
   onHybridChange: (v: boolean) => void;
   bingoWinPolicy: BingoWinPolicy;
@@ -107,6 +109,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   playerFeedback,
   onDownloadPlayerFeedback,
   onCopyPlayerFeedback,
+  tipEntries,
   hybridInPersonPlusOnline,
   onHybridChange,
   bingoWinPolicy,
@@ -467,6 +470,22 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
         <summary className="host-settings-more__summary">Tip jar</summary>
         <div className="host-settings-more__body">
           <HostTipJarPanel className="host-settings-tip-jar" />
+        </div>
+      </details>
+
+      <details className="host-glass-panel host-settings-more host-settings-more--keep">
+        <summary className="host-settings-more__summary">
+          Tips tonight
+          {tipEntries.length > 0 ? (
+            <span className="host-settings-more__badge">{tipEntries.length}</span>
+          ) : null}
+        </summary>
+        <div className="host-settings-more__body">
+          <p className="host-host-prefs__hint">
+            Card tips are confirmed payments. Venmo, Cash App, and PayPal rows mean a player opened
+            that app — Tempo cannot see whether they finished paying.
+          </p>
+          <HostTipActivityList entries={tipEntries} />
         </div>
       </details>
 

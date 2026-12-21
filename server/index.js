@@ -1192,19 +1192,46 @@ function emitToHostAndDisplays(roomId, room, event, payload) {
   }
 }
 
+function emitToHostOnly(roomId, room, event, payload) {
+  const targets = new Set();
+  if (room?.host) targets.add(room.host);
+  if (room?.players) {
+    for (const [sid, player] of room.players) {
+      if (player?.isHost) targets.add(sid);
+    }
+  }
+  for (const sid of targets) {
+    io.to(sid).emit(event, payload);
+  }
+}
+
+function rememberRoomTip(room, payload) {
+  if (!room || !payload?.id) return;
+  if (!Array.isArray(room.tipActivity)) room.tipActivity = [];
+  if (room.tipActivity.some((row) => row && row.id === payload.id)) return;
+  room.tipActivity.unshift(payload);
+  if (room.tipActivity.length > 100) room.tipActivity.length = 100;
+}
+
+const tipOpenNotifyAt = new Map();
+function shouldAcceptTipOpen(roomId, playerKey, rail) {
+  const key = `${roomId}|${playerKey}|${rail}`;
+  const now = Date.now();
+  const prev = tipOpenNotifyAt.get(key) || 0;
+  if (now - prev < 20000) return false;
+  tipOpenNotifyAt.set(key, now);
+  return true;
+}
+
 /** Stripe tip webhook → quiet host toast (not projector). */
 billingStore.setHostTipNotifier((tip) => {
   if (!tip?.room_id) return;
   const room = rooms.get(String(tip.room_id));
   if (!room) return;
-  const dollars = (Number(tip.amount_cents) / 100).toFixed(2);
-  const who = (tip.player_name && String(tip.player_name).trim()) || 'A player';
-  emitToHostAndDisplays(String(tip.room_id), room, 'host-tip-received', {
-    playerName: who,
-    amountCents: tip.amount_cents,
-    currency: tip.currency || 'usd',
-    message: `${who} tipped $${dollars}`,
-  });
+  const payload = tipsStore.hostTipPublicPayload(tip);
+  if (!payload) return;
+  rememberRoomTip(room, payload);
+  emitToHostOnly(String(tip.room_id), room, 'host-tip-received', payload);
 });
 
 /** True for host / projector seats — may receive call identity, pool order, roster fan-out. */
@@ -17337,6 +17364,117 @@ app.post('/api/rooms/:roomId/tips/checkout', async (req, res) => {
         ? 400
         : 500;
     if (status === 500) console.error('POST /api/rooms/:roomId/tips/checkout:', e);
+    return res.status(status).json({ error: code, message: e?.message || 'Failed' });
+  }
+});
+
+/** Host: recent card tips and tip-app opens for this organization / room. */
+app.get('/api/org/tips', async (req, res) => {
+  try {
+    const uid = await requireApprovedHostUid(req, res);
+    if (!uid) return;
+    if (!db) return res.status(503).json({ error: 'database_required' });
+    const ctx = await organizationsStore.getUserOrganizationContext(db, uid);
+    if (!ctx.organization?.id) {
+      return res.status(400).json({
+        error: 'no_organization',
+        message: 'Join or create an organization before viewing tips.',
+      });
+    }
+    const roomId = typeof req.query.roomId === 'string' ? req.query.roomId.trim() : '';
+    const tips = await tipsStore.listHostTips(db, {
+      organizationId: ctx.organization.id,
+      roomId: roomId || null,
+      limit: 50,
+    });
+    return res.json({ tips });
+  } catch (e) {
+    console.error('GET /api/org/tips:', e);
+    res.status(500).json({ error: 'failed', message: e?.message || 'Failed' });
+  }
+});
+
+/** Player: opened Venmo / Cash App / PayPal / other tip link. Not a confirmed payment. */
+app.post('/api/rooms/:roomId/tips/opened', async (req, res) => {
+  try {
+    const roomId = String(req.params.roomId || '').trim();
+    if (!roomId || roomId.length > 80) {
+      return res.status(400).json({ error: 'invalid_room_id' });
+    }
+    const room = rooms.get(roomId);
+    if (!room) return res.status(404).json({ error: 'room_not_found' });
+    try {
+      ensureRoomOwnerFromHostSocket(room);
+      await resolveRoomVenueBranding(room);
+    } catch {
+      /* ignore */
+    }
+    const orgId = room.dbOrganizationId;
+    if (!orgId) {
+      return res.status(400).json({
+        error: 'no_organization',
+        message: 'This host has no organization for tipping.',
+      });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rail = tipsStore.normalizeTipOpenRail(body.rail);
+    const playerName = typeof body.playerName === 'string' ? body.playerName : '';
+    const playerId = typeof body.playerId === 'string' ? body.playerId : '';
+    if (!rail) {
+      return res.status(400).json({ error: 'tips_bad_rail', message: 'Unknown tip link.' });
+    }
+    const playerKey = String(playerId || playerName || 'anon').slice(0, 80);
+    if (!shouldAcceptTipOpen(roomId, playerKey, rail)) {
+      return res.json({ ok: true, duplicate: true });
+    }
+
+    let tip = null;
+    if (db) {
+      tip = await tipsStore.recordHostTipOpen(db, {
+        organizationId: orgId,
+        roomId,
+        playerId,
+        playerName,
+        amountCents: body.amountCents,
+        rail,
+      });
+    } else {
+      const tipJar = room.tipJar || {};
+      if (!tipsStore.tipJarHasOpenRail(tipJar, rail)) {
+        return res.status(400).json({ error: 'tips_rail_unavailable', message: 'That tip link is not available.' });
+      }
+      const cents = tipsStore.clampTipAmountCents(body.amountCents);
+      if (cents == null) {
+        return res.status(400).json({ error: 'tips_bad_amount', message: 'Tip amount is out of range.' });
+      }
+      tip = {
+        id: `open-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        room_id: roomId,
+        player_name: playerName,
+        amount_cents: cents,
+        currency: 'usd',
+        rail,
+        status: 'opened',
+        created_at: new Date().toISOString(),
+      };
+    }
+
+    const payload = tipsStore.hostTipPublicPayload(tip);
+    if (payload) {
+      rememberRoomTip(room, payload);
+      emitToHostOnly(roomId, room, 'host-tip-received', payload);
+    }
+    return res.json({ ok: true, tip: payload });
+  } catch (e) {
+    const code = e?.code || 'failed';
+    const status =
+      code === 'tips_disabled' ||
+      code === 'tips_rail_unavailable' ||
+      code === 'tips_bad_amount' ||
+      code === 'tips_bad_rail'
+        ? 400
+        : 500;
+    if (status === 500) console.error('POST /api/rooms/:roomId/tips/opened:', e);
     return res.status(status).json({ error: code, message: e?.message || 'Failed' });
   }
 });

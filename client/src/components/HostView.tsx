@@ -207,6 +207,11 @@ import HostNightBoardPanel from './host/HostNightBoardPanel';
 import HostPlayerFeedbackList, {
   type PlayerFeedbackEntry,
 } from './host/HostPlayerFeedbackList';
+import {
+  mergeHostTipActivity,
+  normalizeHostTipActivityEntry,
+  type HostTipActivityEntry,
+} from './host/HostTipActivityList';
 import PlayerAvatar from './PlayerAvatar';
 import HostSubmodalPortal from './HostSubmodalPortal';
 import HostSponsorScreenPanel, { type SponsorScreenConfig } from './host/HostSponsorScreenPanel';
@@ -2391,6 +2396,7 @@ const HostView: React.FC = () => {
   const [playerFeedback, setPlayerFeedback] = useState<PlayerFeedbackEntry[]>(() =>
     readHostFeedback(roomId),
   );
+  const [hostTips, setHostTips] = useState<HostTipActivityEntry[]>([]);
   const [showPlayerFeedbackModal, setShowPlayerFeedbackModal] = useState(false);
   const [songRequests, setSongRequests] = useState<SongRequestEntry[]>([]);
   const [maxSongRequestsPerPlayer, setMaxSongRequestsPerPlayer] = useState(5);
@@ -2703,6 +2709,28 @@ const HostView: React.FC = () => {
 
   useEffect(() => {
     setPlayerFeedback(readHostFeedback(roomId));
+  }, [roomId]);
+
+  useEffect(() => {
+    setHostTips([]);
+    if (!roomId) return;
+    let cancelled = false;
+    void hostFetch(`${API_BASE || ''}/api/org/tips?roomId=${encodeURIComponent(roomId)}`)
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || !Array.isArray(data?.tips)) return;
+        const rows = data.tips
+          .map((row: unknown) => normalizeHostTipActivityEntry(row))
+          .filter((row: HostTipActivityEntry | null): row is HostTipActivityEntry => !!row);
+        setHostTips((prev) => mergeHostTipActivity(prev, rows));
+      })
+      .catch(() => {
+        /* Tip list stays empty until a live tip arrives. */
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [roomId]);
 
   useEffect(() => {
@@ -4812,11 +4840,14 @@ const HostView: React.FC = () => {
       showToast(`Feedback from ${feedback.playerName}: ${toastMessage}`, 'info');
     });
     newSocket.on('host-tip-received', (data: any) => {
+      const tip = normalizeHostTipActivityEntry(data);
       const msg =
-        typeof data?.message === 'string' && data.message.trim()
+        (tip && tip.message) ||
+        (typeof data?.message === 'string' && data.message.trim()
           ? data.message.trim()
-          : 'Someone tipped you';
-      showToast(msg, 'success');
+          : 'Someone tipped you');
+      if (tip) setHostTips((prev) => mergeHostTipActivity(prev, tip));
+      showToast(msg, tip?.status === 'opened' ? 'info' : 'success');
       addLog(msg, 'info');
     });
     newSocket.on('song-request-updated', (data: any) => {
@@ -17144,6 +17175,7 @@ const HostView: React.FC = () => {
                 playerFeedback={playerFeedback}
                 onDownloadPlayerFeedback={handleDownloadPlayerFeedback}
                 onCopyPlayerFeedback={handleCopyPlayerFeedback}
+                tipEntries={hostTips}
                 hybridInPersonPlusOnline={hybridInPersonPlusOnline}
                 onHybridChange={(v) => {
                   setHybridInPersonPlusOnline(v);
