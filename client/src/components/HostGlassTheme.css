@@ -1779,13 +1779,54 @@
 /* Host workspace panels (Players, Requests, Settings, Rounds extras, Game live) */
 .host-glass-theme .host-players-workspace,
 .host-glass-theme .host-requests-workspace,
-.host-glass-theme .host-settings-workspace,
 .host-glass-theme .host-rounds-workspace-col,
 .host-glass-theme .host-game-live-extras {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-height: 0;
+}
+
+.host-glass-theme .host-settings-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.9fr);
+  gap: 12px;
+  align-items: start;
+  min-height: 0;
+}
+
+.host-glass-theme .host-settings-workspace__main,
+.host-glass-theme .host-settings-workspace__side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.host-glass-theme .host-settings-workspace__connection {
+  padding: 14px 16px;
+}
+
+.host-glass-theme .host-settings-workspace__connection .host-spotify-playback-unified {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
+.host-glass-theme .host-settings-workspace__connection .spotify-section__title {
+  display: none;
+}
+
+.host-glass-theme .host-settings-tip-jar h3 {
+  display: none;
+}
+
+@media (max-width: 980px) {
+  .host-glass-theme .host-settings-workspace {
+    grid-template-columns: 1fr;
+  }
 }
 
 .host-glass-theme .host-settings-cockpit,
@@ -2973,8 +3014,8 @@
 }
 
 /* Focus / Show desk: quieter Settings secondary drawers (still available via Classic) */
-.host-view[data-game-layout='focus'] .host-settings-more,
-.host-view[data-game-layout='show_desk'] .host-settings-more {
+.host-view[data-game-layout='focus'] .host-settings-more:not(.host-settings-more--keep),
+.host-view[data-game-layout='show_desk'] .host-settings-more:not(.host-settings-more--keep) {
   display: none;
 }
 
@@ -3033,7 +3074,15 @@
 .host-view[data-game-layout='focus'] .host-settings-workspace,
 .host-view[data-game-layout='compact'] .host-settings-workspace,
 .host-view[data-game-layout='transport'] .host-settings-workspace,
-.host-view[data-game-layout='show_desk'] .host-settings-workspace {
+.host-view[data-game-layout='show_desk'] .host-settings-workspace,
+.host-view[data-game-layout='focus'] .host-settings-workspace__main,
+.host-view[data-game-layout='compact'] .host-settings-workspace__main,
+.host-view[data-game-layout='transport'] .host-settings-workspace__main,
+.host-view[data-game-layout='show_desk'] .host-settings-workspace__main,
+.host-view[data-game-layout='focus'] .host-settings-workspace__side,
+.host-view[data-game-layout='compact'] .host-settings-workspace__side,
+.host-view[data-game-layout='transport'] .host-settings-workspace__side,
+.host-view[data-game-layout='show_desk'] .host-settings-workspace__side {
   gap: 10px;
 }
 

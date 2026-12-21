@@ -158,54 +158,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
 
   return (
     <div className="host-settings-workspace">
-      <section className="host-glass-panel host-settings-cockpit" aria-label="Host layout">
-        <div className="host-settings-cockpit__header">
-          <h2 className="host-settings-cockpit__title">
-            <LayoutTemplate className="host-settings-workspace__title-icon" aria-hidden />
-            Host layout
-          </h2>
-        </div>
-        <div className="host-settings-cockpit__row">
-          <div
-            className="host-settings-cockpit__segment"
-            role="radiogroup"
-            aria-label="Host layout"
-          >
-            {GAME_LAYOUT_OPTIONS.map((opt) => {
-              const selected = selectedLayout === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  className={
-                    selected
-                      ? 'host-settings-cockpit__seg-btn is-on'
-                      : 'host-settings-cockpit__seg-btn'
-                  }
-                  title={opt.blurb}
-                  onClick={() => onGameLayoutChange(opt.id)}
-                >
-                  {opt.name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <p className="host-settings-layout-hint">{selectedLayoutOption.blurb}</p>
-      </section>
-
-      <section className="host-glass-panel host-settings-workspace__connection">
-        <div className="host-settings-workspace__head">
-          <h2 className="host-settings-workspace__title">
-            <Link2 className="host-settings-workspace__title-icon" aria-hidden />
-            Playback &amp; connections
-          </h2>
-        </div>
-        <div className="host-settings-workspace__connection-body">{connectionPanel}</div>
-      </section>
-
+      <div className="host-settings-workspace__main">
       <section className="host-glass-panel host-settings-cockpit" aria-label="Game defaults">
         <div className="host-settings-cockpit__header">
           <h2 className="host-settings-cockpit__title">Game defaults</h2>
@@ -457,12 +410,65 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
           Off by default. Manual exports (call order → Spotify, tonight’s played) still work anytime.
         </p>
       </section>
+      </div>
 
-      <section className="host-glass-panel host-settings-cockpit" aria-label="Tip jar">
-        <HostTipJarPanel />
+      <div className="host-settings-workspace__side">
+      <section className="host-glass-panel host-settings-workspace__connection">
+        <div className="host-settings-workspace__head">
+          <h2 className="host-settings-workspace__title">
+            <Link2 className="host-settings-workspace__title-icon" aria-hidden />
+            Playback
+          </h2>
+        </div>
+        <div className="host-settings-workspace__connection-body">{connectionPanel}</div>
+      </section>
+
+      <section className="host-glass-panel host-settings-cockpit" aria-label="Host layout">
+        <div className="host-settings-cockpit__header">
+          <h2 className="host-settings-cockpit__title">
+            <LayoutTemplate className="host-settings-workspace__title-icon" aria-hidden />
+            Host layout
+          </h2>
+        </div>
+        <div className="host-settings-cockpit__row">
+          <div
+            className="host-settings-cockpit__segment"
+            role="radiogroup"
+            aria-label="Host layout"
+          >
+            {GAME_LAYOUT_OPTIONS.map((opt) => {
+              const selected = selectedLayout === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={
+                    selected
+                      ? 'host-settings-cockpit__seg-btn is-on'
+                      : 'host-settings-cockpit__seg-btn'
+                  }
+                  title={opt.blurb}
+                  onClick={() => onGameLayoutChange(opt.id)}
+                >
+                  {opt.name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <p className="host-settings-layout-hint">{selectedLayoutOption.blurb}</p>
       </section>
 
       {roomId ? <HostEventActivationBar roomId={roomId} /> : null}
+
+      <details className="host-glass-panel host-settings-more host-settings-more--keep">
+        <summary className="host-settings-more__summary">Tip jar</summary>
+        <div className="host-settings-more__body">
+          <HostTipJarPanel className="host-settings-tip-jar" />
+        </div>
+      </details>
 
       <details className="host-glass-panel host-settings-more">
         <summary className="host-settings-more__summary">Projector defaults</summary>
@@ -602,6 +608,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
           <HostActivityFeed entries={activityEntries} />
         </div>
       </details>
+      </div>
     </div>
   );
 };

@@ -433,6 +433,12 @@
   letter-spacing: 0.02em;
 }
 
+.host-view .spotify-section__title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 /* Connection modal: Spotify + playback in one stacked card (Disconnect lives in playback block) */
 .host-view .host-spotify-playback-unified {
   margin: 0 0 1.25rem;

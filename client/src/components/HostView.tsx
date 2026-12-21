@@ -14417,7 +14417,7 @@ const HostView: React.FC = () => {
         <div className="spotify-section spotify-section--unified">
           {!isSpotifyConnected ? (
             <>
-              <h2 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <h2 className="spotify-section__title">
                 <Music className="w-6 h-6" style={{ color: '#1ed760' }} aria-hidden />
                 Spotify Connection
               </h2>
