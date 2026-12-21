@@ -7,42 +7,62 @@ const extras = require('./manualPlayerExtras');
 describe('manualPlayerExtras', () => {
   it('leaves room caps in place while the host switch is off', () => {
     const room = { manualPlayerExtras: false, maxPlayerBingoCards: 3, maxSongRequestsPerPlayer: 5 };
-    const player = { extraCardAllowance: 1, extraRequestAllowance: 1 };
-    assert.equal(extras.cardAllowanceForPlayer(room, player, 3), 3);
+    const player = { extraCardAllowance: 3, extraRequestAllowance: 20 };
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 1), 1);
     assert.equal(extras.requestAllowanceForPlayer(room, player, 5), 5);
   });
 
-  it('keeps the host card and request numbers in force when the switch is on', () => {
+  it('keeps the host numbers for players who have not been thanked', () => {
     const room = { manualPlayerExtras: true };
-    assert.equal(extras.cardAllowanceForPlayer(room, {}, 3), 3);
+    assert.equal(extras.cardAllowanceForPlayer(room, {}, 1), 1);
     assert.equal(extras.requestAllowanceForPlayer(room, {}, 5), 5);
-    const player = {};
-    extras.grantNightPass(player, 3, 5);
-    assert.equal(extras.cardAllowanceForPlayer(room, player, 3), 3);
-    assert.equal(extras.requestAllowanceForPlayer(room, player, 6), 6);
   });
 
-  it('grants stay under the host ceiling', () => {
+  it('a tip thank-you adds one card, and stops at 3', () => {
     const room = { manualPlayerExtras: true };
     const player = {};
-    extras.grantExtraCard(player, 2);
-    extras.grantExtraCard(player, 2);
-    extras.grantExtraCard(player, 2);
-    assert.equal(player.extraCardAllowance, 2);
-    extras.grantNightPass(player, 2, 4);
+    assert.equal(extras.grantExtraCard(player, 1), 2);
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 1), 2);
+    extras.grantExtraCard(player, 1);
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 1), 3);
+    extras.grantExtraCard(player, 1);
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 1), 3);
+  });
+
+  it('a tip thank-you adds five requests, and stops at 20', () => {
+    const room = { manualPlayerExtras: true };
+    const player = {};
+    assert.equal(extras.grantExtraRequests(player, 5), 10);
+    assert.equal(extras.requestAllowanceForPlayer(room, player, 5), 10);
+    extras.grantExtraRequests(player, 5);
+    extras.grantExtraRequests(player, 5);
+    assert.equal(extras.requestAllowanceForPlayer(room, player, 5), 20);
+    extras.grantExtraRequests(player, 5);
+    assert.equal(player.extraRequestAllowance, 20);
+  });
+
+  it('night pass does not raise anyone above the host numbers', () => {
+    const room = { manualPlayerExtras: true };
+    const player = {};
+    extras.grantNightPass(player, 1, 5);
     assert.equal(player.nightPass, true);
-    assert.equal(player.extraCardAllowance, 2);
-    assert.equal(player.extraRequestAllowance, 4);
-    assert.equal(extras.cardAllowanceForPlayer(room, player, 2), 2);
-    assert.equal(extras.requestAllowanceForPlayer(room, player, 4), 4);
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 1), 1);
+    assert.equal(extras.requestAllowanceForPlayer(room, player, 5), 5);
   });
 
   it('undo keeps dealt cards and used requests', () => {
+    const room = { manualPlayerExtras: true };
     const player = {};
-    extras.grantNightPass(player, 3, 5);
-    extras.undoManualExtraGrant(player, { heldCards: 2, requestsUsed: 3 });
+    extras.grantExtraCard(player, 1);
+    extras.grantExtraRequests(player, 5);
+    extras.undoManualExtraGrant(player, {
+      heldCards: 2,
+      requestsUsed: 8,
+      cardBaseline: 1,
+      requestBaseline: 5,
+    });
     assert.equal(player.nightPass, false);
-    assert.equal(player.extraCardAllowance, 2);
-    assert.equal(player.extraRequestAllowance, 3);
+    assert.equal(extras.cardAllowanceForPlayer(room, player, 1), 2);
+    assert.equal(extras.requestAllowanceForPlayer(room, player, 5), 8);
   });
 });

@@ -263,7 +263,7 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
             </button>
             <span className="host-settings-cockpit__hint">
               {manualPlayerExtras
-                ? 'On: every player still gets the card and request limits above. Grants cannot go past those limits.'
+                ? 'On: every player still gets the card and request limits above. A tip thank-you can add one card, up to 3, or 5 requests, up to 20.'
                 : 'Off: every player gets the card and request limits above.'}
             </span>
           </div>
@@ -506,8 +506,9 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
           {tipNight ? <HostTipNightGoalBar {...tipNight} /> : null}
           {!extrasEnabled ? (
             <p className="host-host-prefs__hint">
-              Turn on manual extras in Game defaults to thank a tipper with an extra card, requests,
-              or a night pass. Grants still stop at your global limits.
+              Turn on manual extras in Game defaults to thank a tipper with an extra card or extra
+              requests. Everyone else keeps the limits above. A thank-you can add one card, up to 3,
+              or 5 requests, up to 20.
             </p>
           ) : null}
           <HostTipActivityList

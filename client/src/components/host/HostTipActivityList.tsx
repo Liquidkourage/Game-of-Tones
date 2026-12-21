@@ -204,14 +204,6 @@ const HostTipActivityList: React.FC<HostTipActivityListProps> = ({
                   >
                     Give extra requests
                   </button>
-                  <button
-                    type="button"
-                    className="host-tip-activity-list__btn"
-                    disabled={target.nightPass}
-                    onClick={() => onGrantExtra(target.playerId, 'pass')}
-                  >
-                    Give night pass
-                  </button>
                 </div>
               ) : (
                 <p className="host-tip-activity-list__hint">They are not in the room right now.</p>

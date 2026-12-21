@@ -9365,6 +9365,8 @@ io.on('connection', (socket) => {
         manualPlayerExtras.undoManualExtraGrant(player, {
           heldCards: held.length,
           requestsUsed,
+          cardBaseline: maxPlayerBingoCardsForRoom(room),
+          requestBaseline: maxSongRequestsPerPlayerForRoom(room),
         });
       } else {
         reply({ ok: false, reason: 'unknown_action' });
