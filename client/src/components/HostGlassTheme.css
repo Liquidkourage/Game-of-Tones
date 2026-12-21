@@ -1965,6 +1965,48 @@
   color: #7ec8ff;
 }
 
+.host-glass-theme .host-players-workspace__badge--virtual {
+  background: rgba(255, 179, 71, 0.18);
+  color: #ffb347;
+}
+
+.host-glass-theme .host-players-workspace__virtual-copy {
+  margin: 0;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.host-glass-theme .host-players-workspace__virtual-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.host-glass-theme .host-players-workspace__virtual-count {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.host-glass-theme .host-players-workspace__virtual-count input {
+  width: 88px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  font-size: 1rem;
+}
+
+.host-glass-theme .host-players-workspace__virtual-actions .btn-secondary {
+  min-height: 44px;
+}
+
 .host-glass-theme .host-requests-workspace__summary,
 .host-glass-theme .host-requests-workspace__queue,
 .host-glass-theme .host-requests-workspace__done {

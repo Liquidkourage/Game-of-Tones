@@ -2430,7 +2430,7 @@ const HostView: React.FC = () => {
   const [rooms, setRooms] = useState<Array<any>>([]);
   const [playerCards, setPlayerCards] = useState<Map<string, any>>(new Map());
   const [joinedPlayersRoster, setJoinedPlayersRoster] = useState<
-    Map<string, { playerName: string; inPerson: boolean; avatar?: string }>
+    Map<string, { playerName: string; inPerson: boolean; isVirtual?: boolean; avatar?: string }>
   >(new Map());
   const [playerCardsVersion, setPlayerCardsVersion] = useState<number>(0); // Force re-render trigger
   const [playerCardsFullscreen, setPlayerCardsFullscreen] = useState<boolean>(false);
@@ -4855,7 +4855,13 @@ const HostView: React.FC = () => {
 
     // Socket event listeners
     const applyPlayersRoster = (
-      players: Array<{ playerId?: string; playerName?: string; inPerson?: boolean; avatar?: string }>,
+      players: Array<{
+        playerId?: string;
+        playerName?: string;
+        inPerson?: boolean;
+        isVirtual?: boolean;
+        avatar?: string;
+      }>,
     ) => {
       if (!Array.isArray(players)) return;
       setJoinedPlayersRoster(
@@ -4867,6 +4873,7 @@ const HostView: React.FC = () => {
               {
                 playerName: p.playerName || 'Unknown',
                 inPerson: p.inPerson !== false,
+                isVirtual: p.isVirtual === true || String(p.playerId).startsWith('virtual:'),
                 avatar: typeof p.avatar === 'string' ? p.avatar : '',
               },
             ]),
@@ -4886,6 +4893,7 @@ const HostView: React.FC = () => {
           next.set(String(data.playerId), {
             playerName: data.playerName || 'Unknown',
             inPerson: data.inPerson !== false,
+            isVirtual: data.isVirtual === true || String(data.playerId).startsWith('virtual:'),
             avatar: typeof data.avatar === 'string' ? data.avatar : '',
           });
           return next;
@@ -5679,6 +5687,12 @@ const HostView: React.FC = () => {
       if (typeof data?.simulateSpotifyPlayback === 'boolean') {
         setSimulateSpotifyPlayback(data.simulateSpotifyPlayback);
       }
+    });
+
+    newSocket.on('virtual-players-updated', (data: any) => {
+      const message = typeof data?.message === 'string' ? data.message.trim() : '';
+      if (!message) return;
+      showToast(message, data?.ok === false ? 'error' : 'success');
     });
 
     // Listen for pattern updates
@@ -16364,8 +16378,13 @@ const HostView: React.FC = () => {
   const displaySyncLabel = formatDisplaySyncAge(displayPresence.lastSeenAt);
 
   const hostPlayerRoster = useMemo(() => {
-    const rows: Array<{ playerId: string; playerName: string; inPerson: boolean; avatar?: string }> =
-      [];
+    const rows: Array<{
+      playerId: string;
+      playerName: string;
+      inPerson: boolean;
+      isVirtual?: boolean;
+      avatar?: string;
+    }> = [];
     const seen = new Set<string>();
     for (const [playerId, d] of Array.from(joinedPlayersRoster.entries())) {
       seen.add(playerId);
@@ -16373,6 +16392,7 @@ const HostView: React.FC = () => {
         playerId,
         playerName: d.playerName,
         inPerson: d.inPerson,
+        isVirtual: d.isVirtual === true || playerId.startsWith('virtual:'),
         avatar: d.avatar || '',
       });
     }
@@ -16382,6 +16402,7 @@ const HostView: React.FC = () => {
         playerId,
         playerName: String(card?.playerName || 'Player'),
         inPerson: card?.inPerson !== false,
+        isVirtual: playerId.startsWith('virtual:'),
         avatar: typeof card?.avatar === 'string' ? card.avatar : '',
       });
     }
@@ -16679,6 +16700,25 @@ const HostView: React.FC = () => {
       () => showToast('Could not copy player feedback', 'error'),
     );
   }, [roomId, playerFeedback]);
+
+  const handleAddVirtualPlayers = useCallback(
+    (count: number) => {
+      if (!socket || !roomId) {
+        showToast('Open a room first.', 'error');
+        return;
+      }
+      socket.emit('host-add-virtual-players', { roomId, count });
+    },
+    [socket, roomId],
+  );
+
+  const handleRemoveVirtualPlayers = useCallback(() => {
+    if (!socket || !roomId) {
+      showToast('Open a room first.', 'error');
+      return;
+    }
+    socket.emit('host-remove-virtual-players', { roomId });
+  }, [socket, roomId]);
 
   const handleCopyJoinLink = useCallback(() => {
     const url = `${window.location.origin}/?room=${encodeURIComponent(roomId || '')}`;
@@ -17228,6 +17268,8 @@ const HostView: React.FC = () => {
                   roster={hostPlayerRoster}
                   onOpenPlayerCards={openPlayerCardsModal}
                   onCopyJoinLink={handleCopyJoinLink}
+                  onAddVirtualPlayers={handleAddVirtualPlayers}
+                  onRemoveVirtualPlayers={handleRemoveVirtualPlayers}
                 />
               </div>
             ) : null}

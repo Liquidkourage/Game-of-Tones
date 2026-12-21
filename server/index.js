@@ -50,6 +50,7 @@ const {
 const participantIdentity = require('./game/participantIdentity');
 const { roomStateSafeForPlayers } = require('./game/roomStateForPlayers');
 const manualPlayerExtras = require('./game/manualPlayerExtras');
+const virtualPlayers = require('./game/virtualPlayers');
 const {
   beginRoundStartCountdown,
   roundStartCountdownEndsAtForClient,
@@ -1501,7 +1502,10 @@ function scheduleRoomCleanupAfterHostDisconnect(roomId) {
     if (!room) return;
     const hostSocket = room.host ? io.sockets.sockets.get(room.host) : null;
     if (hostSocket && hostSocket.connected) return; // host returned
-    if (room.players.size > 0) return; // someone joined during the grace period
+    if (virtualPlayers.roomHasSeatedHumans(room)) return; // a real player is still here
+    const hostReturned = [...room.players.values()].some((player) => player?.isHost);
+    if (hostReturned) return;
+    virtualPlayers.removeVirtualPlayers(room);
     void finalizeOrgEventForRoom(room);
     rooms.delete(roomId);
     clearPersistedRoomSongRequests(roomId);
@@ -1749,11 +1753,65 @@ function syncCalledSongIdsFromPlaybackIndex(room) {
   ) {
     const prefix = songs.slice(0, idx + 1).map((s) => s?.id).filter(Boolean);
     callState.setCalledSongIds(room, prefix);
+    noteVirtualPlayersHeardCalls(room);
     return [...prefix];
   }
   const existing = Array.isArray(room.calledSongIds) ? room.calledSongIds.filter(Boolean) : [];
   callState.setCalledSongIds(room, existing);
+  noteVirtualPlayersHeardCalls(room);
   return [...existing];
+}
+
+function roomCanDealVirtualCards(room) {
+  const five =
+    Array.isArray(room?.fiveByFifteenColumnsIds) && room.fiveByFifteenColumnsIds.length === 5;
+  const one = Array.isArray(room?.oneBySeventyFivePool) && room.oneBySeventyFivePool.length >= 24;
+  const flat = Array.isArray(room?.playlistSongs) && room.playlistSongs.length >= 24;
+  return five || one || flat;
+}
+
+function noteVirtualPlayersHeardCalls(room) {
+  if (!room || virtualPlayers.countVirtualPlayers(room) === 0) return;
+  const roomId = roomIdForTipRoom(room);
+  if (!roomId) return;
+  virtualPlayers.scheduleMarksForCalledSongs(room, {
+    validate: validateBingoForPattern,
+    onCardsChanged: () => sendPlayerCardUpdates(roomId, true),
+    claimBingo: (claim) => {
+      try {
+        submitPlayerBingoClaim(
+          { id: claim.playerId, emit() {} },
+          {
+            roomId,
+            cardId: claim.cardId,
+            markedPositions: claim.markedPositions,
+          },
+        );
+      } catch (error) {
+        console.error('virtual bingo claim:', error?.message || error);
+      }
+    },
+  });
+}
+
+function dropVirtualBingoClaims(room, roomId, removedIds) {
+  const gone = new Set(removedIds);
+  if (!gone.size || !Array.isArray(room?.bingoVerificationQueue)) return;
+  const headId = room.bingoVerificationQueue[0]?.verificationData?.playerId;
+  room.bingoVerificationQueue = room.bingoVerificationQueue.filter(
+    (item) => !gone.has(item?.verificationData?.playerId),
+  );
+  if (!gone.has(headId)) return;
+  if (room.bingoVerificationQueue.length > 0) {
+    emitBingoVerificationToHosts(io, room, roomId, room.bingoVerificationQueue[0].verificationData);
+    return;
+  }
+  room.bingoVerificationQueue = [];
+  if (room.gameState === 'paused_for_verification') {
+    resumeGameAfterVerificationQueueEmpty(roomId, room, 'Virtual players removed');
+    return;
+  }
+  io.to(roomId).emit('bingo-verification-cleared', { reason: 'virtual_players_removed' });
 }
 
 function tryAcquireSongAdvance(room, { retrying = false } = {}) {
@@ -1803,6 +1861,7 @@ function buildRoomPlayersRoster(room) {
       playerId,
       playerName: p.name,
       inPerson: p.inPerson !== false,
+      isVirtual: virtualPlayers.isVirtualPlayer(p),
       avatar: typeof p.avatar === 'string' ? p.avatar : '',
     });
   }
@@ -4013,6 +4072,7 @@ function clearPublicDisplaySessionState(room) {
 /** Clear per-player bingo-call locks so a player can call again this round. */
 function clearPlayerBingoCallState(room) {
   if (!room?.players) return;
+  virtualPlayers.resetForNewRound(room);
   room.players.forEach((player) => {
     player.hasBingo = false;
     player.patternComplete = false;
@@ -6891,6 +6951,8 @@ function advanceBingoVerificationQueueAfterReject(io, room, roomId) {
   }
 }
 
+let submitPlayerBingoClaim = () => {};
+
 io.on('connection', (socket) => {
   logger.log('User connected:', 'user-connect', 20);
 
@@ -7411,6 +7473,7 @@ io.on('connection', (socket) => {
       playerId: socket.id,
       playerName: playerName,
       isHost: effectiveIsHost,
+      isVirtual: virtualPlayers.isVirtualPlayer(player),
       playerCount: getNonHostPlayerCount(room),
       inPerson,
       avatar: typeof player.avatar === 'string' ? player.avatar : '',
@@ -8923,6 +8986,99 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('host-add-virtual-players', async (data = {}) => {
+    const reply = (payload) => socket.emit('virtual-players-updated', payload);
+    try {
+      const { roomId, count } = data;
+      const room = rooms.get(roomId);
+      if (!room || !participantIdentity.requireHost(socket, room)) {
+        reply({ ok: false, message: 'Only the host can add virtual players.' });
+        return;
+      }
+      const result = virtualPlayers.addVirtualPlayers(room, count);
+      for (const player of result.players) {
+        emitToHostAndDisplays(roomId, room, 'player-joined', {
+          playerId: player.id,
+          playerName: player.name,
+          isHost: false,
+          isVirtual: true,
+          playerCount: getNonHostPlayerCount(room),
+          inPerson: true,
+          avatar: '',
+        });
+      }
+      emitRoomPlayersRosterToHosts(roomId, room);
+      const live =
+        room.gameState === 'playing' ||
+        room.gameState === 'paused' ||
+        room.gameState === 'paused_for_verification';
+      const canDeal = live && roomCanDealVirtualCards(room);
+      if (canDeal) {
+        for (const player of result.players) {
+          await generateBingoCardForPlayer(roomId, player.id, { fillToMax: true });
+        }
+        sendPlayerCardUpdates(roomId, true);
+        noteVirtualPlayersHeardCalls(room);
+      }
+      const added = result.players.length;
+      let message;
+      if (added === 0) {
+        message = `This room already has ${virtualPlayers.MAX_VIRTUAL_PLAYERS} virtual players.`;
+      } else if (canDeal) {
+        message = `Added ${added} virtual player${added === 1 ? '' : 's'}. They're in the round.`;
+      } else if (live) {
+        message = `Added ${added} virtual player${added === 1 ? '' : 's'}. Cards wait until the song pool is locked.`;
+      } else {
+        message = `Added ${added} virtual player${added === 1 ? '' : 's'}. They get cards when you start the round.`;
+      }
+      if (result.capped && added > 0) {
+        message += ` Stopped at ${virtualPlayers.MAX_VIRTUAL_PLAYERS}.`;
+      }
+      routineServerLog(`🎭 Virtual players in ${roomId}: +${added} (now ${result.virtualCount})`);
+      reply({ ok: true, added, virtualCount: result.virtualCount, message });
+    } catch (error) {
+      console.error('host-add-virtual-players:', error?.message || error);
+      reply({ ok: false, message: 'Could not add virtual players.' });
+    }
+  });
+
+  socket.on('host-remove-virtual-players', (data = {}) => {
+    const reply = (payload) => socket.emit('virtual-players-updated', payload);
+    try {
+      const { roomId } = data;
+      const room = rooms.get(roomId);
+      if (!room || !participantIdentity.requireHost(socket, room)) {
+        reply({ ok: false, message: 'Only the host can remove virtual players.' });
+        return;
+      }
+      const { removedIds } = virtualPlayers.removeVirtualPlayers(room);
+      dropVirtualBingoClaims(room, roomId, removedIds);
+      for (const playerId of removedIds) {
+        emitToHostAndDisplays(roomId, room, 'player-left', {
+          playerId,
+          playerName: 'Virtual player',
+          playerCount: getNonHostPlayerCount(room),
+        });
+      }
+      emitRoomPlayersRosterToHosts(roomId, room);
+      sendPlayerCardUpdates(roomId, true);
+      const removed = removedIds.length;
+      routineServerLog(`🎭 Virtual players removed from ${roomId}: ${removed}`);
+      reply({
+        ok: true,
+        removed,
+        virtualCount: 0,
+        message:
+          removed === 0
+            ? 'No virtual players in this room.'
+            : `Removed ${removed} virtual player${removed === 1 ? '' : 's'}.`,
+      });
+    } catch (error) {
+      console.error('host-remove-virtual-players:', error?.message || error);
+      reply({ ok: false, message: 'Could not remove virtual players.' });
+    }
+  });
+
   // Hybrid in-person + online: only in-person verified bingos end the round / prize
   socket.on('set-hybrid-mode', (data = {}) => {
     try {
@@ -9400,7 +9556,8 @@ io.on('connection', (socket) => {
   });
 
   // Player calls BINGO (validated server-side)
-  socketGate.on(socket, 'player-bingo', { rate: bingoClaimRate }, (data) => {
+  submitPlayerBingoClaim = (claimSocket, data) => {
+    const socket = claimSocket;
     const { roomId } = data || {};
     const room = rooms.get(roomId);
     if (!room) {
@@ -9820,6 +9977,10 @@ io.on('connection', (socket) => {
         awaitingVerification: true
       });
     }
+  };
+
+  socketGate.on(socket, 'player-bingo', { rate: bingoClaimRate }, (data) => {
+    submitPlayerBingoClaim(socket, data);
   });
 
   // Host approves or rejects bingo verification
@@ -12658,6 +12819,14 @@ io.on('connection', (socket) => {
               routineServerLog(
                 `Host disconnected from room ${roomId}; keeping the host seat for ${HOST_RECLAIM_GRACE_MS / 1000}s (players unchanged)`,
               );
+              // Practice players have no socket, so they must not keep an empty
+              // setup room in memory after the host is gone.
+              if (
+                !virtualPlayers.roomHasSeatedHumans(room) &&
+                !shouldRetainRoomAfterHostDisconnect(room)
+              ) {
+                scheduleRoomCleanupAfterHostDisconnect(roomId);
+              }
             }
           } else {
             room.host = null;

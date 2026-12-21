@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Users, QrCode, Copy } from 'lucide-react';
 import PlayerAvatar from '../PlayerAvatar';
 
@@ -6,6 +6,7 @@ export type HostPlayerRosterRow = {
   playerId: string;
   playerName: string;
   inPerson: boolean;
+  isVirtual?: boolean;
   avatar?: string;
 };
 
@@ -15,6 +16,8 @@ type HostPlayersPanelProps = {
   roster: HostPlayerRosterRow[];
   onOpenPlayerCards: () => void;
   onCopyJoinLink: () => void;
+  onAddVirtualPlayers: (count: number) => void;
+  onRemoveVirtualPlayers: () => void;
 };
 
 const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
@@ -23,7 +26,11 @@ const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
   roster,
   onOpenPlayerCards,
   onCopyJoinLink,
+  onAddVirtualPlayers,
+  onRemoveVirtualPlayers,
 }) => {
+  const [virtualCountToAdd, setVirtualCountToAdd] = useState(8);
+  const virtualCount = roster.filter((player) => player.isVirtual).length;
   const joinUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/?room=${encodeURIComponent(roomId)}`
@@ -79,7 +86,11 @@ const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
                   <PlayerAvatar avatar={p.avatar} name={p.playerName} size="sm" />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.playerName}</span>
                 </span>
-                {p.inPerson ? (
+                {p.isVirtual ? (
+                  <span className="host-players-workspace__badge host-players-workspace__badge--virtual">
+                    Virtual
+                  </span>
+                ) : p.inPerson ? (
                   <span className="host-players-workspace__badge host-players-workspace__badge--in-person">
                     In person
                   </span>
@@ -92,6 +103,47 @@ const HostPlayersPanel: React.FC<HostPlayersPanelProps> = ({
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="host-glass-panel host-players-workspace__virtual">
+        <h2 className="host-players-workspace__title">Virtual test</h2>
+        <p className="host-players-workspace__virtual-copy">
+          Practice players with no phones. They join this room, get cards, mark songs the room has
+          already called, and call bingo once. Take them out before a real show.
+        </p>
+        <div className="host-players-workspace__virtual-actions">
+          <label className="host-players-workspace__virtual-count">
+            How many
+            <input
+              type="number"
+              min={1}
+              max={24}
+              inputMode="numeric"
+              aria-label="How many virtual players to add"
+              value={virtualCountToAdd}
+              onChange={(event) => {
+                const next = Math.round(Number(event.target.value));
+                if (!Number.isFinite(next)) return;
+                setVirtualCountToAdd(Math.min(24, Math.max(1, next)));
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onAddVirtualPlayers(virtualCountToAdd)}
+          >
+            Add virtual players
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={onRemoveVirtualPlayers}
+            disabled={virtualCount === 0}
+          >
+            Remove virtual players{virtualCount > 0 ? ` (${virtualCount})` : ''}
+          </button>
+        </div>
       </section>
     </div>
   );
