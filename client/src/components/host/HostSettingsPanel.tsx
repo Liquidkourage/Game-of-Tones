@@ -142,6 +142,8 @@ type HostSettingsPanelProps = {
   onMaxPlayerBingoCardsChange: (n: number) => void;
   /** True while a round is live — cards-per-player cannot change. */
   maxPlayerBingoCardsLocked?: boolean;
+  manualPlayerExtras: boolean;
+  onManualPlayerExtrasChange: (enabled: boolean) => void;
   gameLayout: GameLayout;
   onGameLayoutChange: (v: GameLayout) => void;
   /** Opt-in auto Spotify "Played" playlist at round end. */
@@ -193,6 +195,8 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   maxPlayerBingoCards,
   onMaxPlayerBingoCardsChange,
   maxPlayerBingoCardsLocked = false,
+  manualPlayerExtras,
+  onManualPlayerExtrasChange,
   gameLayout,
   onGameLayoutChange,
   autoCreatePlayedSpotifyPlaylist,
@@ -319,6 +323,29 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
             {maxPlayerBingoCardsLocked ? (
               <span className="host-settings-cockpit__hint">Locked while live</span>
             ) : null}
+          </div>
+        </div>
+
+        <div className="host-settings-cockpit__row">
+          <span className="host-settings-cockpit__label">Extras</span>
+          <div className="host-settings-cockpit__controls">
+            <button
+              type="button"
+              className={
+                manualPlayerExtras
+                  ? 'host-settings-cockpit__seg-btn is-on'
+                  : 'host-settings-cockpit__seg-btn'
+              }
+              aria-pressed={manualPlayerExtras}
+              onClick={() => onManualPlayerExtrasChange(!manualPlayerExtras)}
+            >
+              {manualPlayerExtras ? 'Manual extras on' : 'Manual extras off'}
+            </button>
+            <span className="host-settings-cockpit__hint">
+              {manualPlayerExtras
+                ? 'Players start with 1 card and 1 request. Grant more from Player Cards.'
+                : 'Off: every player gets the card and request limits above.'}
+            </span>
           </div>
         </div>
 

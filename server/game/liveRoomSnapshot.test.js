@@ -21,6 +21,9 @@ function sampleRoom() {
           hasBingo: false,
           hasOfficialBingoWin: false,
           disqualifiedCardIds: [],
+          extraCardAllowance: 2,
+          extraRequestAllowance: 4,
+          nightPass: true,
         },
       ],
       [
@@ -57,6 +60,7 @@ function sampleRoom() {
     randomStarts: 'early',
     freeSpaceEnabled: true,
     maxPlayerBingoCards: 2,
+    manualPlayerExtras: true,
   };
 }
 
@@ -93,6 +97,9 @@ describe('liveRoomSnapshot', () => {
     assert.equal(room.restoredFromLiveSnapshot, true);
     assert.equal(room.freeSpaceEnabled, true);
     assert.equal(room.maxPlayerBingoCards, 2);
+    assert.equal(room.manualPlayerExtras, true);
+    assert.equal(room.snapshotPlayersByClientId[0].extraCardAllowance, 2);
+    assert.equal(room.snapshotPlayersByClientId[0].nightPass, true);
   });
 
   it('round-trip keeps bingo validation inputs aligned', () => {

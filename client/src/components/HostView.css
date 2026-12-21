@@ -4748,6 +4748,47 @@ button.host-playlist-desc-hint--load:hover {
   color: #fbbf24;
 }
 
+.host-player-extras {
+  margin: 0 0 10px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(0, 255, 163, 0.28);
+  background: rgba(0, 255, 163, 0.06);
+}
+
+.host-player-extras__status {
+  color: #c5f0d8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.host-player-extras__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.host-player-extras__btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(0, 255, 163, 0.45);
+  background: rgba(0, 0, 0, 0.35);
+  color: #e8fff4;
+  font-weight: 700;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.host-player-extras__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .host-settings-cockpit__segment {
   display: inline-flex;
   flex-wrap: wrap;

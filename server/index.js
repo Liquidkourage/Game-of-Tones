@@ -49,6 +49,7 @@ const {
 } = require('./game/liveRoomSnapshot');
 const participantIdentity = require('./game/participantIdentity');
 const { roomStateSafeForPlayers } = require('./game/roomStateForPlayers');
+const manualPlayerExtras = require('./game/manualPlayerExtras');
 const {
   beginRoundStartCountdown,
   roundStartCountdownEndsAtForClient,
@@ -712,10 +713,13 @@ function emitBingoCardsToSocket(socketId, cardsOrCard, opts = {}) {
   const list = playerBingoCards
     .asBingoCardList(cardsOrCard)
     .map((c) => playerBingoCards.ensureBingoCardIdentity({ ...c, squares: c.squares }, socketId));
-  const maxCards = playerBingoCards.normalizeMaxPlayerBingoCards(
-    opts.maxCards ?? opts.room?.maxPlayerBingoCards,
-    1,
-  );
+  const seated = opts.room?.players?.get(socketId);
+  const maxCards = seated
+    ? cardAllowanceForRoomPlayer(opts.room, seated)
+    : playerBingoCards.normalizeMaxPlayerBingoCards(
+        opts.maxCards ?? opts.room?.maxPlayerBingoCards,
+        1,
+      );
   io.to(socketId).emit('bingo-cards', {
     cards: list,
     maxCards,
@@ -760,6 +764,46 @@ function maxSongRequestsPerPlayerForRoom(room) {
     room?.maxSongRequestsPerPlayer,
     DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
   );
+}
+
+function cardAllowanceForRoomPlayer(room, player) {
+  return manualPlayerExtras.cardAllowanceForPlayer(room, player, maxPlayerBingoCardsForRoom(room));
+}
+
+function requestAllowanceForRoomPlayer(room, player) {
+  return manualPlayerExtras.requestAllowanceForPlayer(
+    room,
+    player,
+    maxSongRequestsPerPlayerForRoom(room),
+  );
+}
+
+function socketIsRoomHost(room, socket) {
+  if (!room || !socket) return false;
+  return room.host === socket.id || room.players?.get(socket.id)?.isHost === true;
+}
+
+function emitPlayerRequestAllowances(roomId, room) {
+  if (!room?.players) return;
+  for (const [playerId, player] of room.players.entries()) {
+    if (!player || player.isHost || isDisplayConnectionPlayer(player)) continue;
+    io.to(playerId).emit('max-song-requests-per-player-updated', {
+      maxRequests: requestAllowanceForRoomPlayer(room, player),
+    });
+  }
+}
+
+function hostExtrasPayload(room, player, heldCards) {
+  const requestsUsed = countPlayerSongRequestsTowardCap(room, {
+    clientId: typeof player?.clientId === 'string' ? player.clientId : '',
+    playerName: player?.name || '',
+  });
+  return manualPlayerExtras.hostExtrasSummary(room, player, {
+    heldCards,
+    requestsUsed,
+    cardCeiling: maxPlayerBingoCardsForRoom(room),
+    requestCeiling: maxSongRequestsPerPlayerForRoom(room),
+  });
 }
 
 /** Pending + approved count toward the per-player cap (rejected do not count). */
@@ -911,7 +955,7 @@ async function restoreOrDealBingoCardForJoiner(room, roomId, socket, clientIdOpt
   if (bound.length) {
     storePlayerBingoCards(room, socket.id, player, bound);
     emitBingoCardsToSocket(socket.id, bound, { room });
-    if (allowDeal && bound.length < maxPlayerBingoCardsForRoom(room)) {
+    if (allowDeal && bound.length < cardAllowanceForRoomPlayer(room, player)) {
       await ensurePlayerCardsFilledToRoomMax(roomId, room, socket.id, player);
     }
     return true;
@@ -1177,6 +1221,13 @@ function emitToPlayersOnly(roomId, room, event, payload) {
   if (!room?.players) return;
   for (const [sid, player] of room.players) {
     if (!player || player.isHost || isDisplayConnectionPlayer(player)) continue;
+    if (event === 'room-state' && payload && typeof payload === 'object') {
+      io.to(sid).emit(event, {
+        ...payload,
+        maxSongRequestsPerPlayer: requestAllowanceForRoomPlayer(room, player),
+      });
+      continue;
+    }
     io.to(sid).emit(event, payload);
   }
 }
@@ -1737,7 +1788,7 @@ async function refreshPlayerAchievementCache(player) {
 function hostPlayerCardEmitPayload(room, playerId, cardsOrCard, playedSongs) {
   const player = room.players.get(playerId);
   const cards = playerBingoCards.asBingoCardList(cardsOrCard);
-  const achievements = Array.isArray(player?.achievements) ? player.achievements : [];
+    const achievements = Array.isArray(player?.achievements) ? player.achievements : [];
   return {
     playerName: player?.name || 'Unknown',
     avatar: typeof player?.avatar === 'string' ? player.avatar : '',
@@ -1745,6 +1796,7 @@ function hostPlayerCardEmitPayload(room, playerId, cardsOrCard, playedSongs) {
     cards,
     playedSongs,
     inPerson: player?.inPerson !== false,
+    ...hostExtrasPayload(room, player, cards.length),
     ...(achievements.length ? { achievements } : {}),
   };
 }
@@ -4056,12 +4108,12 @@ function resolveActivePlayerCards(room, player, playerId) {
 /** After restore/rejoin: pad dealt cards up to room.maxPlayerBingoCards. */
 async function ensurePlayerCardsFilledToRoomMax(roomId, room, playerId, player) {
   if (!room || !player || player.isHost || player.name === 'Display') return false;
-  const max = maxPlayerBingoCardsForRoom(room);
+  const max = cardAllowanceForRoomPlayer(room, player);
   let have = resolveActivePlayerCards(room, player, playerId);
   if (have.length >= max) return false;
   if (have.length === 0) return false;
   routineServerLog(
-    `🃏 Padding cards for ${player.name}: ${have.length}→${max} (restore left them under room max)`,
+    `🃏 Padding cards for ${player.name}: ${have.length}→${max} (restore left them under their allowance)`,
   );
   await generateBingoCardForPlayer(roomId, playerId, { append: true, fillToMax: true });
   have = resolveActivePlayerCards(room, player, playerId);
@@ -4107,7 +4159,7 @@ async function buildHostPlayerCardsData(room) {
     for (const [playerId, player] of room.players.entries()) {
       if (!player || player.isHost || player.name === 'Display') continue;
       const cards = resolveActivePlayerCards(room, player, playerId);
-      if (!cards.length) continue;
+      if (!cards.length && !manualPlayerExtras.manualPlayerExtrasEnabled(room)) continue;
       if (player.playerUserId != null && player.achievements === undefined) {
         await refreshPlayerAchievementCache(player);
       }
@@ -4179,7 +4231,7 @@ async function ensureActivePlayersHaveCards(roomId, room) {
   for (const [playerId, player] of room.players.entries()) {
     if (!player || player.isHost || player.name === 'Display') continue;
     let have = resolveActivePlayerCards(room, player, playerId);
-    if (have.length >= maxPlayerBingoCardsForRoom(room)) {
+    if (have.length >= cardAllowanceForRoomPlayer(room, player)) {
       clearCardRecoveryCooldown(room, player, playerId);
       continue;
     }
@@ -4198,7 +4250,7 @@ async function ensureActivePlayersHaveCards(roomId, room) {
       ) {
         storePlayerBingoCards(room, playerId, player, prior);
         emitBingoCardsToSocket(playerId, prior, { isNewCard: false, room });
-        if (prior.length < maxPlayerBingoCardsForRoom(room)) {
+        if (prior.length < cardAllowanceForRoomPlayer(room, player)) {
           try {
             await ensurePlayerCardsFilledToRoomMax(roomId, room, playerId, player);
             dealt++;
@@ -4217,7 +4269,7 @@ async function ensureActivePlayersHaveCards(roomId, room) {
         const restored = await restoreAndEmitBingoCardForJoiner(room, sock, player.clientId);
         if (restored) {
           have = resolveActivePlayerCards(room, player, playerId);
-          if (have.length < maxPlayerBingoCardsForRoom(room)) {
+          if (have.length < cardAllowanceForRoomPlayer(room, player)) {
             try {
               await ensurePlayerCardsFilledToRoomMax(roomId, room, playerId, player);
               dealt++;
@@ -4234,7 +4286,7 @@ async function ensureActivePlayersHaveCards(roomId, room) {
     }
 
     have = resolveActivePlayerCards(room, player, playerId);
-    if (have.length >= maxPlayerBingoCardsForRoom(room)) {
+    if (have.length >= cardAllowanceForRoomPlayer(room, player)) {
       clearCardRecoveryCooldown(room, player, playerId);
       continue;
     }
@@ -4574,6 +4626,7 @@ function publicDisplayRoomStateExtras(room) {
     bingoColumnLetters: bingoColumnLettersForRoom(room),
     maxPlayerBingoCards: maxPlayerBingoCardsForRoom(room),
     maxSongRequestsPerPlayer: maxSongRequestsPerPlayerForRoom(room),
+    manualPlayerExtras: manualPlayerExtras.manualPlayerExtrasEnabled(room),
     bingoWinPolicy: bingoWinPolicyForRoom(room),
     oneWinPerRound: oneWinPerRoundForRoom(room),
     currentRoundName: roundName || null,
@@ -6461,38 +6514,40 @@ function shouldRegenerateBingoCardsOnStartGame(room, playlists, freeSpace, opts 
   return false;
 }
 
-/** True when any seated player’s held card count ≠ room.maxPlayerBingoCards. */
+/** True when any seated player’s held card count is outside their allowance or the room ceiling. */
 function playersNeedBingoCardCountSync(room) {
   if (!room?.players) return false;
-  const max = maxPlayerBingoCardsForRoom(room);
+  const ceiling = maxPlayerBingoCardsForRoom(room);
   for (const [playerId, player] of room.players.entries()) {
     if (!player || player.isHost || player.name === 'Display' || isDisplayConnectionPlayer(player)) continue;
     const n = resolveActivePlayerCards(room, player, playerId).length;
-    if (n !== max) return true;
+    const allowance = cardAllowanceForRoomPlayer(room, player);
+    if (n < allowance || n > ceiling) return true;
   }
   return false;
 }
 
-/** Pad / trim each player’s cards to current N (after host changed cards-per-player post-finalize). */
+/** Pad each player to their allowance. Trim only cards above the room ceiling. */
 async function syncPlayerBingoCardCountsToRoomMax(roomId, room) {
   if (!room?.players) return;
-  const max = maxPlayerBingoCardsForRoom(room);
+  const ceiling = maxPlayerBingoCardsForRoom(room);
   for (const [playerId, player] of room.players.entries()) {
     if (!player || player.isHost || player.name === 'Display' || isDisplayConnectionPlayer(player)) continue;
     const have = resolveActivePlayerCards(room, player, playerId);
+    const allowance = cardAllowanceForRoomPlayer(room, player);
     try {
       if (have.length === 0) {
-        routineServerLog(`🎲 Sync cards: dealing ${max} for ${player.name}`);
+        routineServerLog(`🎲 Sync cards: dealing ${allowance} for ${player.name}`);
         await generateBingoCardForPlayer(roomId, playerId, { fillToMax: true });
-      } else if (have.length < max) {
-        routineServerLog(`🎲 Sync cards: padding ${player.name} ${have.length}→${max}`);
+      } else if (have.length < allowance) {
+        routineServerLog(`🎲 Sync cards: padding ${player.name} ${have.length}→${allowance}`);
         await generateBingoCardForPlayer(roomId, playerId, { append: true, fillToMax: true });
-      } else if (have.length > max) {
-        const trimmed = have.slice(0, max);
+      } else if (have.length > ceiling) {
+        const trimmed = have.slice(0, ceiling);
         storePlayerBingoCards(room, playerId, player, trimmed);
         emitBingoCardsToSocket(playerId, trimmed, { isNewCard: false, room });
         void persistPlayerDataCard(room, player, trimmed);
-        routineServerLog(`🃏 Sync cards: trimmed ${player.name} ${have.length}→${max}`);
+        routineServerLog(`🃏 Sync cards: trimmed ${player.name} ${have.length}→${ceiling}`);
       }
     } catch (e) {
       console.error(`❌ Failed card-count sync for ${player.name}:`, e?.message || e);
@@ -6881,6 +6936,7 @@ io.on('connection', (socket) => {
           publicDisplayLetterRevealToast: true,
           maxPlayerBingoCards: 1,
           maxSongRequestsPerPlayer: DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
+          manualPlayerExtras: false,
           bingoWinPolicy: 'any_round',
           oneWinPerRound: false,
           songRequests: [],
@@ -7172,6 +7228,12 @@ io.on('connection', (socket) => {
       bingoCard: priorPlayer?.bingoCard || null,
       patternComplete: priorPlayer?.patternComplete === true,
     };
+    if (!effectiveIsHost) {
+      manualPlayerExtras.copyManualExtras(
+        player,
+        priorPlayer || snapshotPlayerByClientId(room, clientId),
+      );
+    }
     
     room.players.set(socket.id, player);
     if (joinedParticipantId) {
@@ -7254,6 +7316,12 @@ io.on('connection', (socket) => {
     }
 
     // Emit successful room join confirmation to the joining socket
+    if (!effectiveIsHost) {
+      socket.emit('max-song-requests-per-player-updated', {
+        maxRequests: requestAllowanceForRoomPlayer(room, player),
+      });
+    }
+
     socket.emit('room-joined', {
       roomId: roomId,
       organizationId: organizationId,
@@ -7455,7 +7523,7 @@ io.on('connection', (socket) => {
         typeof player.clientId === 'string' && player.clientId.trim()
           ? player.clientId.trim().slice(0, 128)
           : undefined;
-      const cap = maxSongRequestsPerPlayerForRoom(room);
+      const cap = requestAllowanceForRoomPlayer(room, player);
       const used = countPlayerSongRequestsTowardCap(room, {
         clientId: clientId || undefined,
         playerName: player.name || '',
@@ -7578,11 +7646,13 @@ io.on('connection', (socket) => {
       if (!isCurrentHost) return;
       const next = normalizeMaxSongRequestsPerPlayer(maxRequests, maxSongRequestsPerPlayerForRoom(room));
       if (maxSongRequestsPerPlayerForRoom(room) === next) {
-        io.to(roomId).emit('max-song-requests-per-player-updated', { maxRequests: next });
+        emitToHostAndDisplays(roomId, room, 'max-song-requests-per-player-updated', { maxRequests: next });
+        emitPlayerRequestAllowances(roomId, room);
         return;
       }
       room.maxSongRequestsPerPlayer = next;
-      io.to(roomId).emit('max-song-requests-per-player-updated', { maxRequests: next });
+      emitToHostAndDisplays(roomId, room, 'max-song-requests-per-player-updated', { maxRequests: next });
+      emitPlayerRequestAllowances(roomId, room);
       routineServerLog(`🎫 Max song requests per player for room ${roomId}: ${next}`);
     } catch (e) {
       console.error('❌ Error setting max song requests per player:', e?.message || e);
@@ -9130,6 +9200,99 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('set-manual-player-extras', async (data = {}) => {
+    try {
+      const roomId = typeof data.roomId === 'string' ? data.roomId : '';
+      const room = rooms.get(roomId);
+      if (!room || !socketIsRoomHost(room, socket)) return;
+      const next = data.enabled === true;
+      room.manualPlayerExtras = next;
+      io.to(roomId).emit('manual-player-extras-updated', { enabled: next });
+      emitPlayerRequestAllowances(roomId, room);
+      if (!next) {
+        await syncPlayerBingoCardCountsToRoomMax(roomId, room);
+      }
+      sendPlayerCardUpdates(roomId, true);
+      scheduleLiveRoomSnapshot(roomId);
+      routineServerLog(`🎟️ Manual player extras for room ${roomId}: ${next ? 'on' : 'off'}`);
+    } catch (e) {
+      console.error('❌ Error setting manual player extras:', e?.message || e);
+    }
+  });
+
+  socket.on('host-grant-player-extra', async (data = {}, acknowledge) => {
+    const reply = (payload) => {
+      if (typeof acknowledge === 'function') acknowledge(payload);
+    };
+    try {
+      const roomId = typeof data.roomId === 'string' ? data.roomId : '';
+      const playerId = typeof data.playerId === 'string' ? data.playerId : '';
+      const action = typeof data.action === 'string' ? data.action : '';
+      const room = rooms.get(roomId);
+      if (!room || !socketIsRoomHost(room, socket)) {
+        reply({ ok: false, reason: 'not_host' });
+        return;
+      }
+      if (!manualPlayerExtras.manualPlayerExtrasEnabled(room)) {
+        reply({ ok: false, reason: 'extras_off' });
+        return;
+      }
+      const player = room.players.get(playerId);
+      if (!player || player.isHost || isDisplayConnectionPlayer(player)) {
+        reply({ ok: false, reason: 'player_not_found' });
+        return;
+      }
+      const held = resolveActivePlayerCards(room, player, playerId);
+      const requestsUsed = countPlayerSongRequestsTowardCap(room, {
+        clientId: typeof player.clientId === 'string' ? player.clientId : '',
+        playerName: player.name || '',
+      });
+      if (action === 'card') {
+        manualPlayerExtras.grantExtraCard(player, maxPlayerBingoCardsForRoom(room));
+      } else if (action === 'requests') {
+        manualPlayerExtras.grantExtraRequests(player, maxSongRequestsPerPlayerForRoom(room));
+      } else if (action === 'pass') {
+        manualPlayerExtras.grantNightPass(
+          player,
+          maxPlayerBingoCardsForRoom(room),
+          maxSongRequestsPerPlayerForRoom(room),
+        );
+      } else if (action === 'undo') {
+        manualPlayerExtras.undoManualExtraGrant(player, {
+          heldCards: held.length,
+          requestsUsed,
+        });
+      } else {
+        reply({ ok: false, reason: 'unknown_action' });
+        return;
+      }
+      const allowance = cardAllowanceForRoomPlayer(room, player);
+      if (held.length < allowance) {
+        const live =
+          room.gameState === 'playing' ||
+          room.gameState === 'paused' ||
+          room.gameState === 'paused_for_verification';
+        if (live || held.length > 0) {
+          await generateBingoCardForPlayer(roomId, playerId, {
+            append: held.length > 0,
+            fillToMax: true,
+          });
+        }
+      } else if (held.length) {
+        emitBingoCardsToSocket(playerId, held, { room });
+      }
+      io.to(playerId).emit('max-song-requests-per-player-updated', {
+        maxRequests: requestAllowanceForRoomPlayer(room, player),
+      });
+      sendPlayerCardUpdates(roomId, true);
+      scheduleLiveRoomSnapshot(roomId);
+      reply({ ok: true, ...hostExtrasPayload(room, player, resolveActivePlayerCards(room, player, playerId).length) });
+    } catch (e) {
+      console.error('❌ Error granting player extra:', e?.message || e);
+      reply({ ok: false, reason: 'failed' });
+    }
+  });
+
   // Player calls BINGO (validated server-side)
   socketGate.on(socket, 'player-bingo', { rate: bingoClaimRate }, (data) => {
     const { roomId } = data || {};
@@ -10549,6 +10712,7 @@ io.on('connection', (socket) => {
             playerName: syncingPlayer?.name || '',
           },
         );
+        safePayload.maxSongRequestsPerPlayer = requestAllowanceForRoomPlayer(room, syncingPlayer);
         io.to(socket.id).emit('room-state', safePayload);
       }
 
@@ -11335,6 +11499,7 @@ io.on('connection', (socket) => {
           publicDisplayLetterRevealToast: true,
           maxPlayerBingoCards: 1,
           maxSongRequestsPerPlayer: DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
+          manualPlayerExtras: false,
           bingoWinPolicy: 'any_round',
           oneWinPerRound: false,
           songRequests: [],
@@ -13710,7 +13875,7 @@ async function generateBingoCards(roomId, playlists, songOrder = null, options =
       }
 
       // Build N cards for this player (dealt at start; N = room.maxPlayerBingoCards)
-      const cardsToDeal = maxPlayerBingoCardsForRoom(room);
+      const cardsToDeal = cardAllowanceForRoomPlayer(room, player);
       const playerCardList = [];
       const requestPoolById = new Map();
       for (const pl of perListGloballyUnique) {
@@ -14455,7 +14620,7 @@ async function appendBingoCardsUntilCap(roomId, playerId) {
   if (!room) return null;
   const p = room.players.get(playerId);
   const existing = resolveActivePlayerCards(room, p, playerId);
-  const maxCards = maxPlayerBingoCardsForRoom(room);
+  const maxCards = cardAllowanceForRoomPlayer(room, p);
   if (existing.length >= maxCards) {
     emitBingoCardsToSocket(playerId, existing, { room });
     return existing[0] || null;
@@ -14818,7 +14983,7 @@ async function generateBingoCardForPlayer(roomId, playerId, options = {}) {
     if (!room.bingoCards) room.bingoCards = new Map();
     const p = room.players.get(playerId);
     const existing = resolveActivePlayerCards(room, p, playerId);
-    const maxCards = maxPlayerBingoCardsForRoom(room);
+    const maxCards = cardAllowanceForRoomPlayer(room, p);
     const append = options.append === true || existing.length > 0;
     let nextList;
     if (append && existing.length > 0) {
@@ -15678,7 +15843,8 @@ const playerCardUpdateTimers = new Map();
 function sendPlayerCardUpdates(roomId, immediate = false) {
   try {
     const room = rooms.get(roomId);
-    if (!room || !room.bingoCards) return;
+    if (!room) return;
+    if (!room.bingoCards && !manualPlayerExtras.manualPlayerExtrasEnabled(room)) return;
     
     // If immediate flag is set (e.g., game start/end), send right away
     if (immediate) {
@@ -17920,6 +18086,7 @@ app.post('/api/host/rooms', async (req, res) => {
         patternComposite: undefined,
         maxPlayerBingoCards: 1,
         maxSongRequestsPerPlayer: DEFAULT_MAX_SONG_REQUESTS_PER_PLAYER,
+        manualPlayerExtras: false,
         bingoWinPolicy: 'any_round',
         oneWinPerRound: false,
         songRequests: [],

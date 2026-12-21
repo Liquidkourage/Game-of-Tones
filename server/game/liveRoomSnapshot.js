@@ -59,6 +59,7 @@ const PLAIN_FIELDS = [
   'publicDisplayFontSize',
   'maxPlayerBingoCards',
   'maxSongRequestsPerPlayer',
+  'manualPlayerExtras',
   'freeSpaceEnabled',
   'poolLayout',
   'columnSongSlots',
@@ -117,6 +118,15 @@ function serializePlayers(players) {
       hasOfficialRoundWin: !!p.hasOfficialRoundWin,
       disqualifiedCardIds: Array.isArray(p.disqualifiedCardIds) ? [...p.disqualifiedCardIds] : [],
       patternComplete: !!p.patternComplete,
+      extraCardAllowance:
+        typeof p.extraCardAllowance === 'number' && Number.isFinite(p.extraCardAllowance)
+          ? Math.round(p.extraCardAllowance)
+          : undefined,
+      extraRequestAllowance:
+        typeof p.extraRequestAllowance === 'number' && Number.isFinite(p.extraRequestAllowance)
+          ? Math.round(p.extraRequestAllowance)
+          : undefined,
+      nightPass: p.nightPass === true,
     });
   }
   return out;
@@ -233,6 +243,7 @@ function hydrateRoom(state) {
       typeof state.maxSongRequestsPerPlayer === 'number' && Number.isFinite(state.maxSongRequestsPerPlayer)
         ? Math.min(20, Math.max(1, Math.round(state.maxSongRequestsPerPlayer)))
         : 5,
+    manualPlayerExtras: state.manualPlayerExtras === true,
     freeSpaceEnabled: !!state.freeSpaceEnabled,
     poolLayout: state.poolLayout === 'columns' || state.poolLayout === 'one_list' ? state.poolLayout : undefined,
     columnSongSlots:

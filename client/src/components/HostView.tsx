@@ -1547,6 +1547,10 @@ function hostPlayerCardSnapshot(cardData: {
   cards?: Array<{ squares?: Array<{ position?: string; marked?: boolean }> }>;
   playedSongs?: string[];
   inPerson?: boolean;
+  cardAllowance?: number;
+  requestAllowance?: number;
+  nightPass?: boolean;
+  requestsUsed?: number;
 }) {
   const played = [...(cardData.playedSongs || [])].sort().join(',');
   const cards =
@@ -1563,7 +1567,7 @@ function hostPlayerCardSnapshot(cardData: {
         .join('|'),
     )
     .join('||');
-  return `${cardData.inPerson === false ? '0' : '1'}#${played}#${marks}`;
+  return `${cardData.inPerson === false ? '0' : '1'}#${played}#${marks}#${cardData.cardAllowance ?? ''}#${cardData.requestAllowance ?? ''}#${cardData.nightPass ? 1 : 0}#${cardData.requestsUsed ?? ''}`;
 }
 
 /** Remote/online join (?remote=1) — shown on host player cards and bingo verification. */
@@ -2110,6 +2114,7 @@ const HostView: React.FC = () => {
   const [bingoColumnLetters, setBingoColumnLetters] = useState<string>(DEFAULT_BINGO_COLUMN_LETTERS);
   /** Cards dealt per player at round start (1–3); locked while live. */
   const [maxPlayerBingoCards, setMaxPlayerBingoCards] = useState(1);
+  const [manualPlayerExtras, setManualPlayerExtras] = useState(false);
   const [bingoWinPolicy, setBingoWinPolicy] = useState<BingoWinPolicy>('any_round');
   const [oneWinPerRound, setOneWinPerRound] = useState(false);
   const [columnSongs, setColumnSongs] = useState(15);
@@ -2174,6 +2179,16 @@ const HostView: React.FC = () => {
     if (socket && roomId) {
       socket.emit('set-max-player-bingo-cards', { roomId, maxCards: next });
     }
+  };
+  const updateManualPlayerExtras = (enabled: boolean) => {
+    setManualPlayerExtras(enabled);
+    if (socket && roomId) {
+      socket.emit('set-manual-player-extras', { roomId, enabled });
+    }
+  };
+  const grantPlayerExtra = (playerId: string, action: 'card' | 'requests' | 'pass' | 'undo') => {
+    if (!socket || !roomId) return;
+    socket.emit('host-grant-player-extra', { roomId, playerId, action });
   };
   const updateBingoWinPolicy = (raw: BingoWinPolicy) => {
     const next = normalizeBingoWinPolicy(raw, 'any_round');
@@ -5847,6 +5862,9 @@ const HostView: React.FC = () => {
       if (payload?.maxPlayerBingoCards != null) {
         setMaxPlayerBingoCards(normalizeMaxPlayerBingoCards(payload.maxPlayerBingoCards, 1));
       }
+      if (typeof payload?.manualPlayerExtras === 'boolean') {
+        setManualPlayerExtras(payload.manualPlayerExtras);
+      }
       if (payload?.maxSongRequestsPerPlayer != null) {
         const n = Math.round(Number(payload.maxSongRequestsPerPlayer));
         if (Number.isFinite(n) && n >= 1 && n <= 20) setMaxSongRequestsPerPlayer(n);
@@ -5863,6 +5881,10 @@ const HostView: React.FC = () => {
       if (data?.maxCards != null) {
         setMaxPlayerBingoCards(normalizeMaxPlayerBingoCards(data.maxCards, 1));
       }
+    });
+
+    newSocket.on('manual-player-extras-updated', (data: any) => {
+      if (typeof data?.enabled === 'boolean') setManualPlayerExtras(data.enabled);
     });
 
     newSocket.on('bingo-win-policy-updated', (data: any) => {
@@ -5893,7 +5915,7 @@ const HostView: React.FC = () => {
                 : cardData?.card
                   ? [cardData.card]
                   : [];
-            if (cardData && cardsList.length > 0) {
+            if (cardData && (cardsList.length > 0 || cardData.manualPlayerExtras === true)) {
               console.log(`?? Host received player card for ${cardData.playerName}:`, {
                 playedSongs: cardData.playedSongs,
                 playedSongsLength: cardData.playedSongs?.length || 0,
@@ -5906,6 +5928,14 @@ const HostView: React.FC = () => {
                 cards: cardsList,
                 playedSongs: cardData.playedSongs || [],
                 inPerson: cardData.inPerson !== false,
+                manualPlayerExtras: cardData.manualPlayerExtras === true,
+                cardsHeld: Number(cardData.cardsHeld) || cardsList.length,
+                cardAllowance: Number(cardData.cardAllowance) || cardsList.length || 1,
+                cardCeiling: Number(cardData.cardCeiling) || 1,
+                requestsUsed: Number(cardData.requestsUsed) || 0,
+                requestAllowance: Number(cardData.requestAllowance) || 1,
+                requestCeiling: Number(cardData.requestCeiling) || 1,
+                nightPass: cardData.nightPass === true,
               });
             }
           });
@@ -7779,6 +7809,54 @@ const HostView: React.FC = () => {
               </div>
             ) : null}
 
+            {manualPlayerExtras || playerData.manualPlayerExtras ? (
+              <div className="host-player-extras">
+                <div className="host-player-extras__status">
+                  {playerData.nightPass ? 'Night pass · ' : ''}
+                  Cards {Number(playerData.cardsHeld) || (Array.isArray(playerData.cards) ? playerData.cards.length : 0)}
+                  {' / '}
+                  {Number(playerData.cardAllowance) || 1}
+                  {' · Requests '}
+                  {Number(playerData.requestsUsed) || 0}
+                  {' / '}
+                  {Number(playerData.requestAllowance) || 1}
+                </div>
+                <div className="host-player-extras__actions">
+                  <button
+                    type="button"
+                    className="host-player-extras__btn"
+                    disabled={(Number(playerData.cardAllowance) || 1) >= (Number(playerData.cardCeiling) || maxPlayerBingoCards)}
+                    onClick={() => grantPlayerExtra(playerId, 'card')}
+                  >
+                    Give extra card
+                  </button>
+                  <button
+                    type="button"
+                    className="host-player-extras__btn"
+                    disabled={(Number(playerData.requestAllowance) || 1) >= (Number(playerData.requestCeiling) || maxSongRequestsPerPlayer)}
+                    onClick={() => grantPlayerExtra(playerId, 'requests')}
+                  >
+                    Give extra requests
+                  </button>
+                  <button
+                    type="button"
+                    className="host-player-extras__btn"
+                    disabled={playerData.nightPass === true}
+                    onClick={() => grantPlayerExtra(playerId, 'pass')}
+                  >
+                    Give night pass
+                  </button>
+                  <button
+                    type="button"
+                    className="host-player-extras__btn"
+                    onClick={() => grantPlayerExtra(playerId, 'undo')}
+                  >
+                    Undo grant
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             {(() => {
               const hostCards =
                 Array.isArray(playerData.cards) && playerData.cards.length > 0
@@ -7786,6 +7864,13 @@ const HostView: React.FC = () => {
                   : playerData.card
                     ? [playerData.card]
                     : [];
+              if (!hostCards.length) {
+                return (
+                  <div style={{ color: '#8a9ba8', textAlign: 'center', marginBottom: 8 }}>
+                    No card yet
+                  </div>
+                );
+              }
               const progresses = hostCards.map((c: any) =>
                 calculateWinProgress(
                   c,
@@ -17099,6 +17184,8 @@ const HostView: React.FC = () => {
                 maxPlayerBingoCards={maxPlayerBingoCards}
                 onMaxPlayerBingoCardsChange={updateMaxPlayerBingoCards}
                 maxPlayerBingoCardsLocked={gameState === 'playing' || gamePaused}
+                manualPlayerExtras={manualPlayerExtras}
+                onManualPlayerExtrasChange={updateManualPlayerExtras}
                 gameLayout={gameLayout}
                 onGameLayoutChange={(v) => setGameLayout(normalizeGameLayout(v))}
                 autoCreatePlayedSpotifyPlaylist={autoCreatePlayedSpotifyPlaylist}
