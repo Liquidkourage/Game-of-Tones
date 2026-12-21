@@ -3,7 +3,12 @@ import { Copy, Download, Link2, LayoutTemplate } from 'lucide-react';
 import HostActivityFeed from './HostActivityFeed';
 import HostEventActivationBar from './HostEventActivationBar';
 import HostTipJarPanel from './HostTipJarPanel';
-import HostTipActivityList, { type HostTipActivityEntry } from './HostTipActivityList';
+import HostTipActivityList, {
+  HostTipNightGoalBar,
+  type HostTipActivityEntry,
+  type HostTipGrantTarget,
+  type HostTipNightProgress,
+} from './HostTipActivityList';
 import HostPlayerFeedbackList, { type PlayerFeedbackEntry } from './HostPlayerFeedbackList';
 import type { HostActivityEntry } from '../../host/hostActivityLog';
 import {
@@ -55,6 +60,12 @@ type HostSettingsPanelProps = {
   onDownloadPlayerFeedback: () => void;
   onCopyPlayerFeedback: () => void;
   tipEntries: HostTipActivityEntry[];
+  tipNight?: HostTipNightProgress;
+  extrasEnabled?: boolean;
+  resolveTipGrantTarget?: (entry: HostTipActivityEntry) => HostTipGrantTarget | null;
+  onGrantTipExtra?: (playerId: string, action: 'card' | 'requests' | 'pass') => void;
+  onMarkTipReceived?: (tipId: string) => void;
+  markingTipId?: string | null;
   hybridInPersonPlusOnline: boolean;
   onHybridChange: (v: boolean) => void;
   bingoWinPolicy: BingoWinPolicy;
@@ -110,6 +121,12 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
   onDownloadPlayerFeedback,
   onCopyPlayerFeedback,
   tipEntries,
+  tipNight,
+  extrasEnabled = false,
+  resolveTipGrantTarget,
+  onGrantTipExtra,
+  onMarkTipReceived,
+  markingTipId = null,
   hybridInPersonPlusOnline,
   onHybridChange,
   bingoWinPolicy,
@@ -483,9 +500,24 @@ const HostSettingsPanel: React.FC<HostSettingsPanelProps> = ({
         <div className="host-settings-more__body">
           <p className="host-host-prefs__hint">
             Card tips are confirmed payments. Venmo, Cash App, and PayPal rows mean a player opened
-            that app — Tempo cannot see whether they finished paying.
+            that app — Tempo cannot see whether they finished paying. Tap Got it when the money
+            arrives so it counts toward the night goal.
           </p>
-          <HostTipActivityList entries={tipEntries} />
+          {tipNight ? <HostTipNightGoalBar {...tipNight} /> : null}
+          {!extrasEnabled ? (
+            <p className="host-host-prefs__hint">
+              Turn on manual extras in Game defaults to thank a tipper with an extra card, requests,
+              or a night pass. Grants still stop at your global limits.
+            </p>
+          ) : null}
+          <HostTipActivityList
+            entries={tipEntries}
+            extrasEnabled={extrasEnabled}
+            resolveGrantTarget={resolveTipGrantTarget}
+            onGrantExtra={onGrantTipExtra}
+            onMarkReceived={onMarkTipReceived}
+            markingTipId={markingTipId}
+          />
         </div>
       </details>
 

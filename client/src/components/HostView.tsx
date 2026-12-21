@@ -210,7 +210,10 @@ import HostPlayerFeedbackList, {
 import {
   mergeHostTipActivity,
   normalizeHostTipActivityEntry,
+  tipCountsTowardNightGoal,
   type HostTipActivityEntry,
+  type HostTipGrantTarget,
+  type HostTipNightProgress,
 } from './host/HostTipActivityList';
 import PlayerAvatar from './PlayerAvatar';
 import HostSubmodalPortal from './HostSubmodalPortal';
@@ -2195,6 +2198,61 @@ const HostView: React.FC = () => {
     if (!socket || !roomId) return;
     socket.emit('host-grant-player-extra', { roomId, playerId, action });
   };
+  const resolveTipGrantTarget = (entry: HostTipActivityEntry): HostTipGrantTarget | null => {
+    const clientId = typeof entry.playerId === 'string' ? entry.playerId.trim() : '';
+    if (clientId) {
+      for (const [playerId, data] of Array.from(playerCards.entries())) {
+        if (typeof data?.clientId === 'string' && data.clientId === clientId) {
+          return {
+            playerId,
+            cardAllowance: Number(data.cardAllowance) || 1,
+            cardCeiling: Number(data.cardCeiling) || maxPlayerBingoCards,
+            requestAllowance: Number(data.requestAllowance) || 1,
+            requestCeiling: Number(data.requestCeiling) || maxSongRequestsPerPlayer,
+            nightPass: data.nightPass === true,
+          };
+        }
+      }
+    }
+    const name = String(entry.playerName || '').trim().toLowerCase();
+    if (!name || name === 'a player') return null;
+    const matches = Array.from(playerCards.entries()).filter(
+      ([, data]) => String(data?.playerName || '').trim().toLowerCase() === name,
+    );
+    if (matches.length !== 1) return null;
+    const [playerId, data] = matches[0];
+    return {
+      playerId,
+      cardAllowance: Number(data.cardAllowance) || 1,
+      cardCeiling: Number(data.cardCeiling) || maxPlayerBingoCards,
+      requestAllowance: Number(data.requestAllowance) || 1,
+      requestCeiling: Number(data.requestCeiling) || maxSongRequestsPerPlayer,
+      nightPass: data.nightPass === true,
+    };
+  };
+  const markTipReceived = async (tipId: string) => {
+    if (!tipId) return;
+    setMarkingTipId(tipId);
+    try {
+      const res = await hostFetch(`${API_BASE || ''}/api/org/tips/${encodeURIComponent(tipId)}/received`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data?.message || 'Could not mark that tip received', 'warn');
+        return;
+      }
+      const tip = normalizeHostTipActivityEntry(data?.tip);
+      if (tip) setHostTips((prev) => mergeHostTipActivity(prev, tip));
+      if (Number.isFinite(Number(data?.raisedCents))) {
+        setTipNight((prev) => ({ ...prev, raisedCents: Math.max(0, Number(data.raisedCents) || 0) }));
+      }
+    } catch {
+      showToast('Could not mark that tip received', 'warn');
+    } finally {
+      setMarkingTipId(null);
+    }
+  };
   const updateBingoWinPolicy = (raw: BingoWinPolicy) => {
     const next = normalizeBingoWinPolicy(raw, 'any_round');
     setBingoWinPolicy(next);
@@ -2397,6 +2455,8 @@ const HostView: React.FC = () => {
     readHostFeedback(roomId),
   );
   const [hostTips, setHostTips] = useState<HostTipActivityEntry[]>([]);
+  const [tipNight, setTipNight] = useState<HostTipNightProgress>({ goalCents: 0, raisedCents: 0 });
+  const [markingTipId, setMarkingTipId] = useState<string | null>(null);
   const [showPlayerFeedbackModal, setShowPlayerFeedbackModal] = useState(false);
   const [songRequests, setSongRequests] = useState<SongRequestEntry[]>([]);
   const [maxSongRequestsPerPlayer, setMaxSongRequestsPerPlayer] = useState(5);
@@ -2713,6 +2773,7 @@ const HostView: React.FC = () => {
 
   useEffect(() => {
     setHostTips([]);
+    setTipNight({ goalCents: 0, raisedCents: 0 });
     if (!roomId) return;
     let cancelled = false;
     void hostFetch(`${API_BASE || ''}/api/org/tips?roomId=${encodeURIComponent(roomId)}`)
@@ -2724,6 +2785,10 @@ const HostView: React.FC = () => {
           .map((row: unknown) => normalizeHostTipActivityEntry(row))
           .filter((row: HostTipActivityEntry | null): row is HostTipActivityEntry => !!row);
         setHostTips((prev) => mergeHostTipActivity(prev, rows));
+        setTipNight({
+          goalCents: Math.max(0, Math.round(Number(data?.goalCents) || 0)),
+          raisedCents: Math.max(0, Math.round(Number(data?.raisedCents) || 0)),
+        });
       })
       .catch(() => {
         /* Tip list stays empty until a live tip arrives. */
@@ -4847,8 +4912,33 @@ const HostView: React.FC = () => {
           ? data.message.trim()
           : 'Someone tipped you');
       if (tip) setHostTips((prev) => mergeHostTipActivity(prev, tip));
-      showToast(msg, tip?.status === 'opened' ? 'info' : 'success');
-      addLog(msg, 'info');
+      if (tip && tipCountsTowardNightGoal(tip) && roomId) {
+        void hostFetch(`${API_BASE || ''}/api/org/tips?roomId=${encodeURIComponent(roomId)}`)
+          .then(async (res) => {
+            if (!res.ok) return;
+            const data = await res.json().catch(() => ({}));
+            if (Number.isFinite(Number(data?.raisedCents))) {
+              setTipNight((prev) => ({
+                goalCents: Math.max(0, Math.round(Number(data?.goalCents) || prev.goalCents)),
+                raisedCents: Math.max(0, Math.round(Number(data.raisedCents) || 0)),
+              }));
+            }
+          })
+          .catch(() => {
+            /* Keep the last known night total if the refresh fails. */
+          });
+      }
+      const thanks = tip && tip.status !== 'opened' ? `Thanks — ${msg}` : msg;
+      showToast(thanks, tip?.status === 'opened' ? 'info' : 'success');
+      addLog(thanks, 'info');
+    });
+    newSocket.on('tip-jar', (data: any) => {
+      const jar = data?.tipJar;
+      if (!jar || typeof jar !== 'object') return;
+      setTipNight({
+        goalCents: Math.max(0, Math.round(Number(jar.nightGoalCents) || 0)),
+        raisedCents: Math.max(0, Math.round(Number(jar.nightRaisedCents) || 0)),
+      });
     });
     newSocket.on('song-request-updated', (data: any) => {
       const request = normalizeSongRequestEntry(data);
@@ -5665,6 +5755,12 @@ const HostView: React.FC = () => {
       if (Array.isArray(payload?.songRequests)) {
         setSongRequests((prev) => mergeSongRequests(prev, payload.songRequests));
       }
+      if (payload?.tipJar && typeof payload.tipJar === 'object') {
+        setTipNight({
+          goalCents: Math.max(0, Math.round(Number(payload.tipJar.nightGoalCents) || 0)),
+          raisedCents: Math.max(0, Math.round(Number(payload.tipJar.nightRaisedCents) || 0)),
+        });
+      }
       if (merged === 'playing') {
         setHostAwaitingLiveSync(false);
         // Server broadcasts room-state after every song start — only snap to the Game tab when
@@ -5955,6 +6051,7 @@ const HostView: React.FC = () => {
               });
               newPlayerCards.set(playerId, {
                 playerName: cardData.playerName || 'Unknown',
+                clientId: typeof cardData.clientId === 'string' ? cardData.clientId : '',
                 card: cardsList[0],
                 cards: cardsList,
                 playedSongs: cardData.playedSongs || [],
@@ -17176,6 +17273,12 @@ const HostView: React.FC = () => {
                 onDownloadPlayerFeedback={handleDownloadPlayerFeedback}
                 onCopyPlayerFeedback={handleCopyPlayerFeedback}
                 tipEntries={hostTips}
+                tipNight={tipNight}
+                extrasEnabled={manualPlayerExtras}
+                resolveTipGrantTarget={resolveTipGrantTarget}
+                onGrantTipExtra={grantPlayerExtra}
+                onMarkTipReceived={markTipReceived}
+                markingTipId={markingTipId}
                 hybridInPersonPlusOnline={hybridInPersonPlusOnline}
                 onHybridChange={(v) => {
                   setHybridInPersonPlusOnline(v);

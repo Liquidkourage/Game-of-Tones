@@ -186,6 +186,8 @@ type PlayerTipJar = {
   presetCents: number[];
   allowCustomAmount: boolean;
   cardTipsEnabled: boolean;
+  nightGoalCents: number;
+  nightRaisedCents: number;
   links: {
     venmo?: string;
     cashapp?: string;
@@ -254,6 +256,8 @@ function normalizePlayerTipJar(raw: unknown): PlayerTipJar | null {
     presetCents: presetCents.length ? presetCents : [300, 500, 1000],
     allowCustomAmount: o.allowCustomAmount !== false,
     cardTipsEnabled,
+    nightGoalCents: Math.max(0, Math.round(Number(o.nightGoalCents) || 0)),
+    nightRaisedCents: Math.max(0, Math.round(Number(o.nightRaisedCents) || 0)),
     links,
     ...(communityChest ? { communityChest } : {}),
   };
@@ -428,7 +432,7 @@ function formatPlayerRoundDate(iso: string | null | undefined): string {
 /** Bingo grid must stay large in logical px — never repeat 120px “minimum” bug. */
 const PlayerView: React.FC = () => {
   const { roomId } = useParams<{ roomId: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   /** false when joined with ?remote=1 — server treats as online-only for hybrid prize rules */
   const inPersonJoin = searchParams.get('remote') !== '1';
   const titlePop = useTitlePop();
@@ -548,6 +552,7 @@ const PlayerView: React.FC = () => {
   const [tipStatus, setTipStatus] = useState<'idle' | 'checkout' | 'error' | 'venmo-copied'>('idle');
   const [tipError, setTipError] = useState('');
   const [tipVenmoHandle, setTipVenmoHandle] = useState('');
+  const [tipThanks, setTipThanks] = useState('');
   const notifyHostTipOpened = (rail: 'venmo' | 'cashapp' | 'paypal' | 'other') => {
     if (!roomId) return;
     void fetch(`${API_BASE || ''}/api/rooms/${encodeURIComponent(String(roomId))}/tips/opened`, {
@@ -940,6 +945,21 @@ const PlayerView: React.FC = () => {
   }, [joinReady, roomId, playerBootstrap.fromIntent]);
 
   useEffect(() => {
+    const tip = searchParams.get('tip');
+    if (tip !== 'thanks' && tip !== 'cancel') return;
+    if (tip === 'thanks') setTipThanks('Thank you for the tip.');
+    const next = new URLSearchParams(searchParams);
+    next.delete('tip');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!tipThanks || !joinReady) return;
+    const timer = window.setTimeout(() => setTipThanks(''), 10000);
+    return () => window.clearTimeout(timer);
+  }, [tipThanks, joinReady]);
+
+  useEffect(() => {
     if (playerAccount) {
       setDisplayNameDraft(playerAccount.displayName);
       if (playerAccount.avatar) {
@@ -1250,6 +1270,14 @@ const PlayerView: React.FC = () => {
       if (data && 'tipJar' in data) {
         setTipJar(normalizePlayerTipJar(data.tipJar));
       }
+    });
+
+    newSocket.on('player-tip-thanks', (data: any) => {
+      const message =
+        typeof data?.message === 'string' && data.message.trim()
+          ? data.message.trim()
+          : 'Thank you for the tip.';
+      setTipThanks(message);
     });
 
     newSocket.on('song-request-updated', (data: any) => {
@@ -2940,6 +2968,19 @@ const PlayerView: React.FC = () => {
         ...(venueBranding?.accentColor ? { '--venue-accent': venueBranding.accentColor } : {}),
       } as React.CSSProperties}
     >
+      {tipThanks ? (
+        <div className="player-tip-thanks" role="status" aria-live="polite">
+          <p>{tipThanks}</p>
+          <button
+            type="button"
+            className="player-tip-thanks__dismiss"
+            onClick={() => setTipThanks('')}
+          >
+            Close
+          </button>
+        </div>
+      ) : null}
+
       {/* Name prompt overlay if no name provided */}
       {!joinReady ? (
         <PlayerAccountGate
@@ -3426,6 +3467,36 @@ const PlayerView: React.FC = () => {
                                 <div className="player-v2-sheet-note">
                                   Support the host — card or quick link.
                                 </div>
+                                {tipJar.nightGoalCents > 0 ? (
+                                  <div className="player-tip-goal">
+                                    <div className="player-tip-goal__copy">
+                                      <span>Tonight’s tip goal</span>
+                                      <span>
+                                        ${(tipJar.nightRaisedCents / 100).toFixed(2)} of $
+                                        {(tipJar.nightGoalCents / 100).toFixed(2)}
+                                      </span>
+                                    </div>
+                                    <div
+                                      className="player-tip-goal__bar"
+                                      role="progressbar"
+                                      aria-label="Tonight’s tip goal"
+                                      aria-valuemin={0}
+                                      aria-valuemax={tipJar.nightGoalCents}
+                                      aria-valuenow={Math.min(tipJar.nightRaisedCents, tipJar.nightGoalCents)}
+                                    >
+                                      <span
+                                        style={{
+                                          width: `${Math.min(
+                                            100,
+                                            Math.round(
+                                              (tipJar.nightRaisedCents / tipJar.nightGoalCents) * 100,
+                                            ),
+                                          )}%`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
+                                ) : null}
                               </div>
                               {!tipOpen ? (
                                 <button

@@ -7780,6 +7780,91 @@ button.conn-chip.conn-chip-compact {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
 }
 
+.player-container--v2 .player-tip-thanks {
+  position: fixed;
+  top: calc(var(--player-app-header-offset, 32px) + env(safe-area-inset-top, 0px) + 6px);
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  z-index: 50;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: auto;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(0, 255, 136, 0.35);
+  background: rgba(0, 255, 136, 0.14);
+  color: #e8fff4;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+}
+
+.player-container--v2 .player-tip-thanks p {
+  margin: 0;
+  flex: 1 1 160px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.player-container--v2 .player-tip-thanks__dismiss {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-weight: 700;
+}
+
+.player-tip-goal {
+  margin-top: 8px;
+}
+
+.player-tip-goal__copy {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.player-tip-goal__bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.player-tip-goal__bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7dffa8, #3dd68c);
+}
+
+.player-container--light .player-tip-thanks {
+  border-color: rgba(16, 122, 72, 0.35);
+  background: rgba(16, 122, 72, 0.12);
+  color: #0f3d28;
+}
+
+.player-container--light .player-tip-thanks__dismiss {
+  border-color: rgba(15, 61, 40, 0.22);
+  background: rgba(15, 61, 40, 0.06);
+}
+
+.player-container--light .player-tip-goal__bar {
+  background: rgba(15, 61, 40, 0.14);
+}
+
 @media (max-width: 520px) {
   .player-container--v2 .player-v2-topbar {
     align-items: stretch;

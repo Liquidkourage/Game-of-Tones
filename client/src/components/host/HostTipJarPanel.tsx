@@ -28,6 +28,7 @@ export type HostTipJarConfig = {
   links: HostTipJarLinks;
   stripeConnectAccountId?: string;
   stripeConnectChargesEnabled?: boolean;
+  nightGoalCents?: number;
   communityChest?: HostCommunityChestConfig;
 };
 
@@ -46,6 +47,7 @@ const DEFAULT_TIP_JAR: HostTipJarConfig = {
   presetCents: [300, 500, 1000],
   allowCustomAmount: true,
   links: {},
+  nightGoalCents: 0,
   communityChest: { ...DEFAULT_COMMUNITY_CHEST },
 };
 
@@ -85,6 +87,7 @@ const HostTipJarPanel: React.FC<HostTipJarPanelProps> = ({ className }) => {
   const [stripeConfigured, setStripeConfigured] = useState(false);
   const [tipJar, setTipJar] = useState<HostTipJarConfig>(DEFAULT_TIP_JAR);
   const [presetsText, setPresetsText] = useState('3, 5, 10');
+  const [nightGoalDollars, setNightGoalDollars] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,8 +108,11 @@ const HostTipJarPanel: React.FC<HostTipJarPanelProps> = ({ className }) => {
         links: tj.links && typeof tj.links === 'object' ? tj.links : {},
         stripeConnectAccountId: tj.stripeConnectAccountId,
         stripeConnectChargesEnabled: tj.stripeConnectChargesEnabled === true,
+        nightGoalCents: Math.max(0, Math.round(Number(tj.nightGoalCents) || 0)),
         communityChest: normalizeCommunityChest(tj.communityChest),
       });
+      const goalCents = Math.max(0, Math.round(Number(tj.nightGoalCents) || 0));
+      setNightGoalDollars(goalCents > 0 ? (goalCents / 100).toString() : '');
       setPresetsText(
         (Array.isArray(tj.presetCents) ? tj.presetCents : [300, 500, 1000])
           .map((c: number) => (c / 100).toString())
@@ -137,9 +143,13 @@ const HostTipJarPanel: React.FC<HostTipJarPanelProps> = ({ className }) => {
     setError(null);
     try {
       const presetCents = parsePresets(presetsText);
+      const goalDollars = Number(nightGoalDollars);
+      const nightGoalCents =
+        Number.isFinite(goalDollars) && goalDollars > 0 ? Math.round(goalDollars * 100) : 0;
       const body = {
         ...tipJar,
         presetCents: presetCents.length ? presetCents : [300, 500, 1000],
+        nightGoalCents,
       };
       const res = await hostFetch(`${API_BASE || ''}/api/org/tip-jar`, {
         method: 'PUT',
@@ -170,8 +180,11 @@ const HostTipJarPanel: React.FC<HostTipJarPanelProps> = ({ className }) => {
         links: savedLinks,
         stripeConnectAccountId: tj.stripeConnectAccountId,
         stripeConnectChargesEnabled: tj.stripeConnectChargesEnabled === true,
+        nightGoalCents: Math.max(0, Math.round(Number(tj.nightGoalCents ?? body.nightGoalCents) || 0)),
         communityChest: normalizeCommunityChest(tj.communityChest ?? body.communityChest),
       });
+      const savedGoal = Math.max(0, Math.round(Number(tj.nightGoalCents ?? body.nightGoalCents) || 0));
+      setNightGoalDollars(savedGoal > 0 ? (savedGoal / 100).toString() : '');
       if (dropped.length) {
         setError(
           `${dropped.join(', ')} link was not saved — use a full URL (e.g. https://venmo.com/YourName) or just your handle.`,
@@ -337,6 +350,24 @@ const HostTipJarPanel: React.FC<HostTipJarPanelProps> = ({ className }) => {
           onChange={(e) => setTipJar((p) => ({ ...p, allowCustomAmount: e.target.checked }))}
         />
         Allow custom amount
+      </label>
+
+      <label className="host-field" style={{ display: 'block', marginBottom: 14 }}>
+        <span className="host-muted" style={{ display: 'block', marginBottom: 4 }}>
+          Night tip goal (USD, blank = off)
+        </span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={nightGoalDollars}
+          onChange={(e) => setNightGoalDollars(e.target.value)}
+          placeholder="50"
+          aria-label="Night tip goal in dollars"
+          style={{ width: '100%', maxWidth: 360 }}
+        />
+        <span className="host-muted" style={{ display: 'block', marginTop: 4, fontSize: '0.78rem' }}>
+          Counts confirmed card tips, plus Venmo / Cash App / PayPal tips you mark Got it.
+        </span>
       </label>
 
       <div style={{ display: 'grid', gap: 8, marginBottom: 14, maxWidth: 420 }}>

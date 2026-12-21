@@ -1208,9 +1208,88 @@ function emitToHostOnly(roomId, room, event, payload) {
 function rememberRoomTip(room, payload) {
   if (!room || !payload?.id) return;
   if (!Array.isArray(room.tipActivity)) room.tipActivity = [];
-  if (room.tipActivity.some((row) => row && row.id === payload.id)) return;
+  const idx = room.tipActivity.findIndex((row) => row && row.id === payload.id);
+  if (idx >= 0) {
+    room.tipActivity[idx] = payload;
+    return;
+  }
   room.tipActivity.unshift(payload);
   if (room.tipActivity.length > 100) room.tipActivity.length = 100;
+}
+
+function roomIdForTipRoom(room) {
+  if (!room) return '';
+  if (typeof room.id === 'string' && room.id.trim()) return room.id.trim();
+  for (const [id, candidate] of rooms) {
+    if (candidate === room) return String(id);
+  }
+  return '';
+}
+
+async function refreshRoomTipRaised(room) {
+  if (!room) return 0;
+  const roomId = roomIdForTipRoom(room);
+  if (!db || room.dbOrganizationId == null || !roomId) {
+    if (!Number.isFinite(room.tipRaisedCents)) room.tipRaisedCents = 0;
+    return room.tipRaisedCents;
+  }
+  try {
+    room.tipRaisedCents = await tipsStore.sumHostTipsRaised(db, {
+      organizationId: room.dbOrganizationId,
+      roomId,
+    });
+  } catch (e) {
+    console.warn('[tips] raised total:', e?.message || e);
+    if (!Number.isFinite(room.tipRaisedCents)) room.tipRaisedCents = 0;
+  }
+  return room.tipRaisedCents;
+}
+
+function emitRoomTipJar(roomId, room) {
+  if (!roomId || !room) return;
+  io.to(String(roomId)).emit('tip-jar', { tipJar: tipJarForRoom(room) });
+}
+
+function emitPlayerTipThanks(room, payload) {
+  if (!room?.players || !payload) return;
+  const clientId = typeof payload.playerId === 'string' ? payload.playerId.trim() : '';
+  const name = typeof payload.playerName === 'string' ? payload.playerName.trim().toLowerCase() : '';
+  let target = null;
+  if (clientId) {
+    for (const [sid, player] of room.players) {
+      if (!player || player.isHost || isDisplayConnectionPlayer(player)) continue;
+      if (player.clientId === clientId) {
+        target = sid;
+        break;
+      }
+    }
+  }
+  if (!target && name) {
+    const matches = [];
+    for (const [sid, player] of room.players) {
+      if (!player || player.isHost || isDisplayConnectionPlayer(player)) continue;
+      if (String(player.name || '').trim().toLowerCase() === name) matches.push(sid);
+    }
+    if (matches.length === 1) target = matches[0];
+  }
+  if (!target) return;
+  const cents = Number(payload.amountCents);
+  const dollars = Number.isFinite(cents) && cents > 0 ? `$${(cents / 100).toFixed(2)}` : '';
+  io.to(target).emit('player-tip-thanks', {
+    amountCents: Number.isFinite(cents) && cents > 0 ? cents : null,
+    message: dollars ? `Thank you for the ${dollars} tip.` : 'Thank you for the tip.',
+  });
+}
+
+async function noteConfirmedRoomTip(roomId, room, payload) {
+  if (!room || !payload) return;
+  rememberRoomTip(room, payload);
+  emitToHostOnly(String(roomId), room, 'host-tip-received', payload);
+  emitPlayerTipThanks(room, payload);
+  if (tipsStore.tipCountsTowardGoal(payload)) {
+    await refreshRoomTipRaised(room);
+    emitRoomTipJar(roomId, room);
+  }
 }
 
 const tipOpenNotifyAt = new Map();
@@ -1223,15 +1302,14 @@ function shouldAcceptTipOpen(roomId, playerKey, rail) {
   return true;
 }
 
-/** Stripe tip webhook → quiet host toast (not projector). */
+/** Stripe tip webhook → player thank-you + quiet host toast (not projector). */
 billingStore.setHostTipNotifier((tip) => {
   if (!tip?.room_id) return;
   const room = rooms.get(String(tip.room_id));
   if (!room) return;
   const payload = tipsStore.hostTipPublicPayload(tip);
   if (!payload) return;
-  rememberRoomTip(room, payload);
-  emitToHostOnly(String(tip.room_id), room, 'host-tip-received', payload);
+  void noteConfirmedRoomTip(String(tip.room_id), room, payload);
 });
 
 /** True for host / projector seats — may receive call identity, pool order, roster fan-out. */
@@ -1818,6 +1896,7 @@ function hostPlayerCardEmitPayload(room, playerId, cardsOrCard, playedSongs) {
     const achievements = Array.isArray(player?.achievements) ? player.achievements : [];
   return {
     playerName: player?.name || 'Unknown',
+    clientId: typeof player?.clientId === 'string' ? player.clientId : '',
     avatar: typeof player?.avatar === 'string' ? player.avatar : '',
     card: cards[0] || null,
     cards,
@@ -17282,7 +17361,7 @@ app.put('/api/org/tip-jar', async (req, res) => {
       if (Number(room.ownerUserId) !== Number(uid)) continue;
       try {
         await resolveRoomVenueBranding(room);
-        io.to(roomId).emit('tip-jar', { tipJar: tipJarForRoom(room) });
+        emitRoomTipJar(roomId, room);
       } catch {
         /* ignore */
       }
@@ -17387,7 +17466,16 @@ app.get('/api/org/tips', async (req, res) => {
       roomId: roomId || null,
       limit: 50,
     });
-    return res.json({ tips });
+    const tipJar = await tipsStore.getTipJarForOrganization(db, ctx.organization.id);
+    const raisedCents = await tipsStore.sumHostTipsRaised(db, {
+      organizationId: ctx.organization.id,
+      roomId: roomId || null,
+    });
+    return res.json({
+      tips,
+      raisedCents,
+      goalCents: tipJar.nightGoalCents || 0,
+    });
   } catch (e) {
     console.error('GET /api/org/tips:', e);
     res.status(500).json({ error: 'failed', message: e?.message || 'Failed' });
@@ -17476,6 +17564,40 @@ app.post('/api/rooms/:roomId/tips/opened', async (req, res) => {
         : 500;
     if (status === 500) console.error('POST /api/rooms/:roomId/tips/opened:', e);
     return res.status(status).json({ error: code, message: e?.message || 'Failed' });
+  }
+});
+
+/** Host: mark a Venmo / Cash App / PayPal open as received so it can count toward the night goal. */
+app.post('/api/org/tips/:tipId/received', async (req, res) => {
+  try {
+    const uid = await requireApprovedHostUid(req, res);
+    if (!uid) return;
+    if (!db) return res.status(503).json({ error: 'database_required' });
+    const ctx = await organizationsStore.getUserOrganizationContext(db, uid);
+    if (!ctx.organization?.id) {
+      return res.status(400).json({ error: 'no_organization' });
+    }
+    const row = await tipsStore.markHostTipReceived(db, {
+      organizationId: ctx.organization.id,
+      tipId: req.params.tipId,
+    });
+    if (!row) {
+      return res.status(404).json({ error: 'tip_not_found', message: 'That tip is not waiting to be marked received.' });
+    }
+    const payload = tipsStore.hostTipPublicPayload(row);
+    const roomId = payload?.roomId ? String(payload.roomId) : '';
+    const room = roomId ? rooms.get(roomId) : null;
+    if (room && payload) {
+      await noteConfirmedRoomTip(roomId, room, payload);
+    }
+    const raisedCents = await tipsStore.sumHostTipsRaised(db, {
+      organizationId: ctx.organization.id,
+      roomId: roomId || null,
+    });
+    return res.json({ ok: true, tip: payload, raisedCents });
+  } catch (e) {
+    console.error('POST /api/org/tips/:tipId/received:', e);
+    res.status(500).json({ error: 'failed', message: e?.message || 'Failed' });
   }
 });
 
@@ -18584,12 +18706,14 @@ async function resolveRoomVenueBranding(room) {
   if (!db || room.ownerUserId == null) {
     room.venueBranding = null;
     room.tipJar = null;
+    room.tipRaisedCents = 0;
     return;
   }
   const uid = Number(room.ownerUserId);
   if (!Number.isFinite(uid)) {
     room.venueBranding = null;
     room.tipJar = null;
+    room.tipRaisedCents = 0;
     return;
   }
   const { branding, orgId, tipJar } = await organizationsStore.getVenueBrandingContextForHostUserId(
@@ -18608,6 +18732,7 @@ async function resolveRoomVenueBranding(room) {
   }
   room.venueBranding = b;
   room.tipJar = tipJar || null;
+  await refreshRoomTipRaised(room);
 }
 
 async function resolveOrgBillingRowForRoom(room) {
@@ -18706,7 +18831,13 @@ function venueBrandingForRoom(room) {
 }
 
 function tipJarForRoom(room) {
-  return room && room.tipJar ? room.tipJar : null;
+  const jar = room && room.tipJar ? room.tipJar : null;
+  if (!jar) return null;
+  return {
+    ...jar,
+    nightGoalCents: Number(jar.nightGoalCents) || 0,
+    nightRaisedCents: Math.max(0, Number(room.tipRaisedCents) || 0),
+  };
 }
 
 /** Normalize to origin for Spotify app redirect allowlist (https; localhost http allowed). */

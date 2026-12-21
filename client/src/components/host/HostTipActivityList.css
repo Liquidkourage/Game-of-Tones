@@ -52,3 +52,61 @@
   font-weight: 800;
   color: #7dffa8;
 }
+
+.host-tip-activity-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.host-tip-activity-list__btn {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid rgba(125, 255, 168, 0.35);
+  border-radius: 8px;
+  background: rgba(125, 255, 168, 0.12);
+  color: #e8fff0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.host-tip-activity-list__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.host-tip-activity-list__hint {
+  margin: 8px 0 0;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 0.8rem;
+}
+
+.host-tip-night-goal {
+  margin: 0 0 12px;
+}
+
+.host-tip-night-goal__copy {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 6px;
+  color: #fff;
+  font-size: 0.85rem;
+}
+
+.host-tip-night-goal__bar {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.host-tip-night-goal__bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7dffa8, #3dd68c);
+}

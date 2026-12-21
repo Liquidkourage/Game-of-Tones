@@ -167,6 +167,7 @@ function sanitizeTipJar(raw) {
   const accountId = trimStr(o.stripeConnectAccountId, 120);
   const deepLinkNote = trimStr(o.deepLinkNote, 80) || undefined;
   const communityChest = sanitizeCommunityChest(o.communityChest);
+  const nightGoalCents = sanitizeNightGoalCents(o.nightGoalCents);
   return {
     enabled: o.enabled === true,
     displayName: trimStr(o.displayName, 60) || undefined,
@@ -176,8 +177,15 @@ function sanitizeTipJar(raw) {
     links,
     stripeConnectAccountId: accountId || undefined,
     stripeConnectChargesEnabled: o.stripeConnectChargesEnabled === true,
+    nightGoalCents,
     ...(communityChest ? { communityChest } : {}),
   };
+}
+
+function sanitizeNightGoalCents(raw) {
+  const c = Math.round(Number(raw));
+  if (!Number.isFinite(c) || c <= 0) return 0;
+  return Math.min(500000, Math.max(100, c));
 }
 
 /** Player-safe payload (no Connect account id). */
@@ -219,6 +227,7 @@ function tipJarPublicPayload(tipJar) {
     allowCustomAmount: t.allowCustomAmount,
     links: hostHasLinks || cardTipsEnabled ? hostLinks : {},
     cardTipsEnabled,
+    nightGoalCents: t.nightGoalCents || 0,
     ...(communityChest ? { communityChest } : {}),
   };
 }
@@ -285,6 +294,10 @@ function hostTipMessage(tip) {
     const label = tipRailLabel(rail);
     return dollars ? `${who} opened ${label} · ${dollars}` : `${who} opened ${label}`;
   }
+  if (status === 'received') {
+    const label = tipRailLabel(rail);
+    return dollars ? `${who} tipped ${dollars} via ${label}` : `${who} tipped via ${label}`;
+  }
   return dollars ? `${who} tipped ${dollars}` : `${who} tipped you`;
 }
 
@@ -297,6 +310,7 @@ function hostTipPublicPayload(tip) {
     id: String(tip.id),
     roomId: tip.room_id || tip.roomId || null,
     playerName: trimStr(tip.player_name || tip.playerName, 80) || 'A player',
+    playerId: trimStr(tip.player_id || tip.playerId, 80) || null,
     amountCents: Number.isFinite(amountCents) && amountCents > 0 ? amountCents : null,
     currency: trimStr(tip.currency, 8) || 'usd',
     rail: trimStr(tip.rail, 20) || 'stripe',
@@ -468,8 +482,8 @@ async function createHostTipCheckout(db, {
   const label = tipJar.displayName || 'Tip the host';
   const session = await stripe.checkout.sessions.create({
     mode: 'payment',
-    success_url: `${origin}/play/${encodeURIComponent(roomId)}?tip=thanks`,
-    cancel_url: `${origin}/play/${encodeURIComponent(roomId)}?tip=cancel`,
+    success_url: `${origin}/player/${encodeURIComponent(roomId)}?tip=thanks`,
+    cancel_url: `${origin}/player/${encodeURIComponent(roomId)}?tip=cancel`,
     line_items: [
       {
         quantity: 1,
@@ -619,6 +633,41 @@ async function listHostTips(db, { organizationId, roomId, limit = 50 }) {
   return rows.rows.map(hostTipPublicPayload).filter(Boolean);
 }
 
+function tipCountsTowardGoal(tip) {
+  const status = String(tip?.status || '');
+  return status === 'completed' || status === 'received';
+}
+
+async function sumHostTipsRaised(db, { organizationId, roomId }) {
+  await ensureHostTipsTable(db);
+  const room = String(roomId || '').trim() || null;
+  const rows = await db.query(
+    `SELECT COALESCE(SUM(amount_cents), 0)::int AS raised
+     FROM host_tips
+     WHERE organization_id = $1
+       AND ($2::text IS NULL OR room_id = $2)
+       AND status IN ('completed', 'received')`,
+    [organizationId, room],
+  );
+  return Math.max(0, Number(rows.rows[0]?.raised) || 0);
+}
+
+async function markHostTipReceived(db, { organizationId, tipId }) {
+  await ensureHostTipsTable(db);
+  const id = parseInt(tipId, 10);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const upd = await db.query(
+    `UPDATE host_tips
+     SET status = 'received'
+     WHERE id = $1
+       AND organization_id = $2
+       AND status = 'opened'
+     RETURNING id, organization_id, room_id, player_id, player_name, amount_cents, currency, rail, status, created_at`,
+    [id, organizationId],
+  );
+  return upd.rows[0] || null;
+}
+
 module.exports = {
   TIP_MIN_CENTS,
   TIP_MAX_CENTS,
@@ -637,10 +686,14 @@ module.exports = {
   handleTipCheckoutCompleted,
   recordHostTipOpen,
   listHostTips,
+  sumHostTipsRaised,
+  markHostTipReceived,
+  tipCountsTowardGoal,
   hostTipPublicPayload,
   hostTipMessage,
   normalizeTipOpenRail,
   tipJarHasOpenRail,
+  sanitizeNightGoalCents,
   clampTipAmountCents,
   publicAppOrigin,
 };

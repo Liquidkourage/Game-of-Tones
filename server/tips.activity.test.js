@@ -5,6 +5,10 @@ const {
   hostTipPublicPayload,
   normalizeTipOpenRail,
   tipJarHasOpenRail,
+  sanitizeNightGoalCents,
+  sanitizeTipJar,
+  tipJarPublicPayload,
+  tipCountsTowardGoal,
 } = require('./tips');
 
 describe('host tip activity', () => {
@@ -54,5 +58,39 @@ describe('host tip activity', () => {
     assert.equal(row.status, 'opened');
     assert.equal(row.message, 'Alex opened Venmo · $5.00');
     assert.equal(row.createdAt, Date.parse('2026-12-21T20:00:00.000Z'));
+    assert.equal(row.playerId, null);
+  });
+
+  it('keeps the player id on host tip rows so thank-you grants can find them', () => {
+    const row = hostTipPublicPayload({
+      id: 13,
+      room_id: 'UIEX1',
+      player_id: 'client-abc',
+      player_name: 'Alex',
+      amount_cents: 500,
+      rail: 'stripe',
+      status: 'completed',
+    });
+    assert.equal(row.playerId, 'client-abc');
+  });
+
+  it('counts confirmed card tips and host-marked app tips toward the night goal', () => {
+    assert.equal(tipCountsTowardGoal({ status: 'completed' }), true);
+    assert.equal(tipCountsTowardGoal({ status: 'received' }), true);
+    assert.equal(tipCountsTowardGoal({ status: 'opened' }), false);
+    assert.equal(
+      hostTipMessage({ player_name: 'Alex', amount_cents: 500, rail: 'venmo', status: 'received' }),
+      'Alex tipped $5.00 via Venmo',
+    );
+  });
+
+  it('stores a night tip goal only when the host sets a real dollar amount', () => {
+    assert.equal(sanitizeNightGoalCents(0), 0);
+    assert.equal(sanitizeNightGoalCents(50), 100);
+    assert.equal(sanitizeNightGoalCents(5000), 5000);
+    const jar = sanitizeTipJar({ enabled: true, nightGoalCents: 2500, links: { venmo: 'https://venmo.com/Host' } });
+    assert.equal(jar.nightGoalCents, 2500);
+    const pub = tipJarPublicPayload(jar);
+    assert.equal(pub.nightGoalCents, 2500);
   });
 });
