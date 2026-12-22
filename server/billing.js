@@ -155,8 +155,8 @@ function isWebhookSecretConfigured() {
 
 function stripeKeyMode() {
   const key = (process.env.STRIPE_SECRET_KEY || '').trim();
-  if (key.startsWith('sk_live_')) return 'live';
-  if (key.startsWith('sk_test_')) return 'test';
+  if (key.startsWith('sk_live_') || key.startsWith('rk_live_')) return 'live';
+  if (key.startsWith('sk_test_') || key.startsWith('rk_test_')) return 'test';
   return key ? 'unknown' : null;
 }
 
